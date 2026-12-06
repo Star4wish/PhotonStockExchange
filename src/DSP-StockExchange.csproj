@@ -10,7 +10,7 @@
     <LangVersion>latest</LangVersion>
     <AssemblyName>DSP-StockExchange</AssemblyName>
     <RootNamespace>StockExchange</RootNamespace>
-    <Version>0.1.1</Version>
+    <Version>0.1.2</Version>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
     <DebugType>none</DebugType>
     <Deterministic>true</Deterministic>

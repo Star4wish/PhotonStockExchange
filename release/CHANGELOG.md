@@ -1,5 +1,15 @@
 # Changelog / 更新日志
 
+## 0.1.2
+
+中文：
+- 建造配方的配方选择器格位改为 **GridIndex 2314**（建筑页第 3 行第 14 列，原版 `2310 分馏塔` 同一行），配方可在配方选择器「建筑页」正常选取。
+- 构造配方注册时显式传入格位，不再依赖「继承产物物品格位」的默认行为（原默认 4310 不在原版两页选择器内）。
+
+English:
+- The building recipe now uses **GridIndex 2314** (buildings page, row 3, column 14 — same row as the vanilla Fractionator `2310`), so it can be selected normally from the "Buildings" page of the recipe picker.
+- The recipe registration now passes the grid slot explicitly instead of relying on the "inherit the output item's GridIndex" default (previously 4310, which is outside the vanilla two-page picker).
+
 ## 0.1.1
 
 中文：

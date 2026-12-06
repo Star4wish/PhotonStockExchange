@@ -21,13 +21,19 @@ namespace StockExchange
     {
         public const string GUID = "com.xcm.dsp.stockexchange";
         public const string NAME = "Photon Stock Exchange";
-        public const string VERSION = "0.1.1";
+        public const string VERSION = "0.1.2";
 
         // ===== 本 MOD 原型 ID（已避开星环 6201+、分子枢纽 6007/666/1999；创世之书未安装） =====
         // 注意：建筑类物品 ID 必须 < 32768 —— EntityData.protoId 是 short，超过会溢出。
         public const int ItemCoin = 6008;           // 能量币
         public const int ItemExchange = 6009;       // 能量币交易所（建筑）
         public const int RecipeExchange = 6010;     // 建筑配方
+        // 配方在配方选择器「建筑页」的格位：第 2 页第 3 行第 14 列 = 2314。
+        // 编码为 page*1000 + row*100 + col + 1（引擎实际解析为 page=GridIndex/1000、
+        // row=(GridIndex%1000)/100-1、col=GridIndex%100-1）；2314 是原版建筑配方
+        // 2301–2313 之后的下一个空格，与分馏塔配方（2310）同一行。
+        // 注意：RegisterRecipe 传 0 时 CommonAPI 会继承产物物品的 GridIndex（4310），配方页不显示。
+        public const int RecipeGridIndexExchange = 2314;
         public const int ModelExchange = 667;       // 建筑模型（666 已被分子枢纽占用）
         // 建造菜单第 4 页（仓储）第 10 格 = 410；第 5 页（生产）的 511 会让 UIBuildMenu._OnUpdate 报 NRE
         public const int BuildIndexExchange = 410;
@@ -235,7 +241,7 @@ namespace StockExchange
                     new[] { 1 },
                     "建造一座光子证券交易所。",
                     UnlockTechId.Value,
-                    0,
+                    RecipeGridIndexExchange,
                     "光子证券交易所",
                     "");
                 ExchangeRecipe.Handcraft = false;

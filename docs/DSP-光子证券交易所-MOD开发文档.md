@@ -1,10 +1,11 @@
-﻿# 光子证券交易所（DSP-PhotonStockExchange）开发文档
+# 光子证券交易所（DSP-PhotonStockExchange）开发文档
 
-- 当前版本：**v0.1.1**（正式发布）
-- 工程目录：`C:\XCM\DSP MOD\DSP-StockExchange`
+- 当前版本：**v0.1.2**（正式发布）
+- 工程目录：`C:\WorkWork\DSP MOD\PhotonStockExchange`
+- 游戏目录：`C:\Games\Steam\steamapps\common\Dyson Sphere Program`
 - 游戏版本：戴森球计划 0.10.35.29104 + BepInEx 5.4.17 + CommonAPI 1.6.7 + LDBTool 3.0.3
-- 发布包：`dist\EnergyCoinExchange-0.1.0.zip`（R2 / Thunderstore 格式）
-- 文档更新时间：2026-10-24
+- 发布包：`release\PhotonStockExchange-0.1.2.zip`（R2 / Thunderstore 格式）
+- 文档更新时间：2026-12-06
 
 ---
 
@@ -188,3 +189,13 @@ plugins/DSP-StockExchange/DSP-StockExchange.dll
 - 目录：`dist\PhotonStockExchange\`（manifest.json / icon.png / README.md / CHANGELOG.md / plugins\DSP-StockExchange\DSP-StockExchange.dll）
 - 压缩包：`dist\PhotonStockExchange-0.1.1.zip`（141,846 B，sha256 `e927a541bd7d9221597fc9cf61d123dddae663e88288358ad10f350316a09862`）
 - 正式配置默认：`UnlockTechId = 1508`、`PricePeriodMinutes = 10`、`PhotonCoinCost = 1`、`RequirePower = true`、`EnableTint = true`、`TaxRate = 0.02`。
+
+---
+
+## 11. v0.1.2 更新（2026-12-06）
+
+- **配方格位修正**：建造配方 `6010` 注册时显式传入 `GridIndex = 2314`（配方选择器「建筑页」第 2 页第 3 行第 14 列，与原版 `2310 分馏塔` 同一行）。此前传 `0`，CommonAPI `NewRecipeProto` 会继承产物物品 `6009` 的格位 `4310`，配方不在原版两页选择器范围内。
+- **编码**：`GridIndex = page*1000 + row*100 + col + 1`；引擎解析 `page=GridIndex/1000`、`row=(GridIndex%1000)/100-1`、`col=GridIndex%100-1`，且 `<1101` 不显示。2314 = 页 2 / 行 3 / 列 14，原版 2301–2313 之后的下一个空格。
+- **验证**：反编译新 DLL 的 `RegisterProtos` 确认 `RegisterRecipe(..., UnlockTechId.Value, 2314, "光子证券交易所", "")`；构建 0 错 0 警；三处 DLL（构建产物 / release 包 / 游戏目录部署）SHA256 一致 `DB63B4F2…F764EEE57`。按要求未拉起游戏做实机验证。
+- **发布包**：`release\PhotonStockExchange-0.1.2.zip`（143,263 B，sha256 `ECFDE03B3E6785E59046DE3F9075E8091C7F3B9599973880B0A8E4CF234A70C5`，5 条目）。
+- **部署**：`BepInEx\plugins\Star4wish_Center-PhotonStockExchange\`（DLL + manifest.json / CHANGELOG.md / README.md / icon.png），manifest 版本 0.1.2。
