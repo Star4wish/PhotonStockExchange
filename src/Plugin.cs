@@ -1,41 +1,46 @@
 using System;
 using System.Reflection;
 using BepInEx;
-using BepInEx.Configuration;
-using CommonAPI;
-using CommonAPI.Systems;
-using CommonAPI.Systems.ModLocalization;
+using DSPCore;
 using HarmonyLib;
 using UnityEngine;
 
 namespace StockExchange
 {
     /// <summary>
-    /// 星际能量币交易所：入口插件。
-    /// 分馏塔模型 + 三传送带口（两侧进、中间出）的即时兑换建筑。
+    /// 星际能量币交易所：DSPCore 0.2.0 原生入口。
+    ///
+    /// 生命周期全部由 DSPCore 驱动：DspCore.Bind → OptionsSection 配置 → Text 本地化
+    /// → Data/DataPostLoad 原型与表现 → KeyBind 回调 → Lifecycle.OnUpdate 输入轮询。
+    /// 界面全部是 DSPCore 通用 UI（UiWindow 子类，见 MarketWindow / ChartWindow / ExchangeWindow），
+    /// 不再有 IMGUI 自绘组件；交易所传送带上的状态机与游戏级 Harmony 补丁属于本模组业务，保留在独立文件中。
     /// </summary>
-    [BepInPlugin(GUID, NAME, VERSION)]
-    [BepInDependency(CommonAPIPlugin.GUID)]
-    [CommonAPISubmoduleDependency(nameof(ProtoRegistry), nameof(LocalizationModule), nameof(CustomKeyBindSystem))]
-    public class Plugin : BaseUnityPlugin
+    [BepInPlugin(PluginGuid, PluginName, Version)]
+    [BepInDependency(DSPCorePlugin.PluginGuid)]
+    [BepInProcess("DSPGAME.exe")]
+    public sealed class Plugin : BaseUnityPlugin
     {
-        public const string GUID = "com.xcm.dsp.stockexchange";
-        public const string NAME = "Photon Stock Exchange";
-        public const string VERSION = "0.1.2";
+        public const string PluginGuid = "com.xcm.dsp.stockexchange";
+        public const string PluginName = "Photon Stock Exchange";
+        public const string Version = "0.2.1";
 
-        // ===== 本 MOD 原型 ID（已避开星环 6201+、分子枢纽 6007/666/1999；创世之书未安装） =====
-        // 注意：建筑类物品 ID 必须 < 32768 —— EntityData.protoId 是 short，超过会溢出。
+        // 保留旧公开常量名，方便外部诊断脚本按原标识查询。
+        public const string GUID = PluginGuid;
+        public const string NAME = PluginName;
+        public const string VERSION = Version;
+
+        // ===== 本 MOD 原型 ID（稳定键由 DSPCore 持久化；这里保留既有首选编号便于配装识别） =====
+        // 建筑类物品 ID 必须 < 32768 —— EntityData.protoId 是 short。
         public const int ItemCoin = 6008;           // 能量币
         public const int ItemExchange = 6009;       // 能量币交易所（建筑）
         public const int RecipeExchange = 6010;     // 建筑配方
-        // 配方在配方选择器「建筑页」的格位：第 2 页第 3 行第 14 列 = 2314。
-        // 编码为 page*1000 + row*100 + col + 1（引擎实际解析为 page=GridIndex/1000、
-        // row=(GridIndex%1000)/100-1、col=GridIndex%100-1）；2314 是原版建筑配方
-        // 2301–2313 之后的下一个空格，与分馏塔配方（2310）同一行。
-        // 注意：RegisterRecipe 传 0 时 CommonAPI 会继承产物物品的 GridIndex（4310），配方页不显示。
+        // 配方在配方选择器「建筑页」的格位：page 2 / row 3 / col 14 = 2*1000 + 3*100 + 14 = 2314。
+        // GridIndexes.From(tab,row,index) 使用同一编码；2314 位于原版建筑配方 2301–2313 之后。
         public const int RecipeGridIndexExchange = 2314;
-        public const int ModelExchange = 667;       // 建筑模型（666 已被分子枢纽占用）
-        // 建造菜单第 4 页（仓储）第 10 格 = 410；第 5 页（生产）的 511 会让 UIBuildMenu._OnUpdate 报 NRE
+        // 首选模型编号：旧版 667 已被游戏/其他内容占用，DSPCore 在干净基线安全分配 1089。
+        // 这是首选提示而非硬编码保证；运行时始终读取 ExchangeItem.ModelIndex。
+        public const int ModelExchange = 1089;
+        // 建造菜单：仓储页（category=4）第 1 行第 10 格 = BuildIndex 410。
         public const int BuildIndexExchange = 410;
 
         // ===== 复用原版 =====
@@ -45,282 +50,238 @@ namespace StockExchange
         public const int ItemSmallRocket = 1503;
         public const int ItemCriticalPhoton = 1208;
 
-        // 建材
-        private static readonly int[] ExchangeRecipeInputs = { 1103, 1108, 1110, 1303 }; // 钢材 / 石材 / 玻璃 / 处理器
-        private static readonly int[] ExchangeRecipeCounts = { 8, 4, 4, 1 };
+        private const string CoinIconResource = "StockExchange.coin.png";
+        // DSPCore 的冲突组是整数掩码。沿用旧版选择的游戏动作组：移动/飞行/航行/建造模式一/键盘键位。
+        private const int KeyConflictMask = KeyConflictMovement | KeyConflictFlying | KeyConflictSailing |
+            KeyConflictBuildMode1 | KeyConflictKeyboard;
+        private const int KeyConflictMovement = 1;
+        private const int KeyConflictBuildMode1 = 4;
+        private const int KeyConflictFlying = 256;
+        private const int KeyConflictSailing = 512;
+        private const int KeyConflictKeyboard = 2048;
 
         public static Plugin Instance { get; private set; }
         public static bool Registered { get; private set; }
 
+        // DSPCore 的模组上下文与按条件装配的 Harmony 入口。
+        internal static ModContext Mod;
+        internal static Harmony Harmony;
+
         internal static ItemProto CoinItem;
         internal static ItemProto ExchangeItem;
         internal static RecipeProto ExchangeRecipe;
-        internal static ModelProto ExchangeModel;
+        internal static TabSlot MarketTab;
 
-        /// <summary>行情面板开关（可在游戏「设置 → 按键」里改绑，默认 Alt+3）。</summary>
-        public static PressKeyBind ToggleMarketKey;
+        // DSPCore Options：强类型、独立 cfg，并出现在原版「模组设置」页。
+        public static OptionEntry<double> TaxRate;
+        public static OptionEntry<double> BasePrice;
+        public static OptionEntry<double> RegionSpread;
+        public static OptionEntry<double> Volatility;
+        public static OptionEntry<int> PricePeriodMinutes;
+        public static OptionEntry<int> PhotonCoinCost;
+        public static OptionEntry<int> UnlockTechId;
+        public static OptionEntry<bool> EnableTint;
+        public static OptionEntry<bool> VerboseLog;
+        public static OptionEntry<bool> RequirePower;
 
-        /// <summary>K 线图开关（可在游戏「设置 → 按键」里改绑，默认 Alt+4）。</summary>
-        public static PressKeyBind ToggleChartKey;
-
-        public static ConfigEntry<double> TaxRate;
-        public static ConfigEntry<double> BasePrice;
-        public static ConfigEntry<double> RegionSpread;
-        public static ConfigEntry<double> Volatility;
-        public static ConfigEntry<int> PricePeriodMinutes;
-        public static ConfigEntry<int> PhotonCoinCost;
-        public static ConfigEntry<int> UnlockTechId;
-        public static ConfigEntry<bool> EnableTint;
-        public static ConfigEntry<bool> VerboseLog;
-        public static ConfigEntry<bool> RequirePower;
         private static int errorLogged;
+        private static bool cleanedUp;
 
         private void Awake()
         {
             Instance = this;
+            try
+            {
+                Mod = DspCore.Bind(this);
+                Mod.SetDisplayName(StockExchangeLocalization.TitleKey);
+                StockExchangeLocalization.Register(Mod);
+                RegisterOptions();
+                Mod.BlockCompetitiveUpload();
+                RegisterMarketTab();
 
-            RegisterLocalizedStrings();
+                Mod.Data(data => RegisterProtos(data));
+                Mod.DataPostLoad(data => ApplyClientPresentation());
 
-            TaxRate = Config.Bind("Economy", "TaxRate", 0.02,
-                "买卖印花税比例（0~0.2）。买入需要多付、卖出会少得。");
-            BasePrice = Config.Bind("Economy", "BasePrice", 1.00,
-                "全局基准价：1 能量币 值多少太阳帆（未计地区与涨跌）。");
-            RegionSpread = Config.Bind("Economy", "RegionSpread", 0.30,
-                "星系间地区价差幅度：0.3 表示各星系价格在 0.7~1.3 倍之间浮动。");
-            Volatility = Config.Bind("Economy", "Volatility", 0.15,
-                "时间涨跌幅度：0.15 表示价格每 5 分钟在 ±15% 内波动。");
-            PricePeriodMinutes = Config.Bind("Economy", "PricePeriodMinutes", 10,
-                "价格刷新周期（分钟）。默认 10 分钟。");
-            PhotonCoinCost = Config.Bind("Economy", "PhotonCoinCost", 1,
-                "买入 1 枚临界光子需要多少能量币。默认 1 币 = 1 光子（暂定）。");
-            UnlockTechId = Config.Bind("Unlock", "UnlockTechId", 1508,
+                RegisterKeyBinds();
+                Harmony = new Harmony(PluginGuid);
+                Patches.Register(Harmony);
+
+                Lifecycle.OnUpdate(UiRuntime.UpdateRuntime);
+                Lifecycle.OnDestroyed(Cleanup);
+                Logger.LogInfo($"{NAME} v{VERSION} bound to DSPCore {DspCore.Version} (coin={ItemCoin}, building={ItemExchange})");
+            }
+            catch (Exception e)
+            {
+                LogError("DSPCore initialization failed", e);
+            }
+        }
+
+        private void OnDestroy()
+        {
+            Cleanup();
+        }
+
+        private static void RegisterOptions()
+        {
+            var economy = Mod.OptionsSection("Economy").ForSettingsPage();
+            TaxRate = economy.BindDoubleRange("TaxRate", 0.02,
+                "买卖印花税比例（0~0.2）。买入需要多付、卖出会少得。", 0.0, 0.2, ui: null, step: 0.005);
+            BasePrice = economy.BindDoubleRange("BasePrice", 1.00,
+                "全局基准价：1 能量币值多少太阳帆（未计地区与涨跌）；最终价格仍限制在 0.2~5。", 0.2, 5.0, ui: null, step: 0.05);
+            RegionSpread = economy.BindDoubleRange("RegionSpread", 0.30,
+                "星系间地区价差幅度：0.3 表示各星系价格在 0.7~1.3 倍之间浮动。", 0.0, 1.0, ui: null, step: 0.05);
+            Volatility = economy.BindDoubleRange("Volatility", 0.15,
+                "时间涨跌幅度：0.15 表示价格每期在 ±15% 内波动。", 0.0, 1.0, ui: null, step: 0.05);
+            PricePeriodMinutes = economy.BindIntRange("PricePeriodMinutes", 10,
+                "价格刷新周期（分钟）。默认 10 分钟。", 1, 1440);
+            PhotonCoinCost = economy.BindIntRange("PhotonCoinCost", 1,
+                "买入 1 枚临界光子需要多少能量币。默认 1 币 = 1 光子。", 1, 1000);
+            RequirePower = economy.BindBool("RequirePower", true,
+                "交易所是否必须通电才工作（与原版建筑一致）。");
+
+            var unlock = Mod.OptionsSection("Unlock").ForSettingsPage();
+            UnlockTechId = unlock.BindInt("UnlockTechId", 1508,
                 "解锁本建筑配方的科技 ID。1508 = 任务完成！(通关科技)；填 0 表示开局即可用。");
-            EnableTint = Config.Bind("Visual", "EnableTint", true,
+
+            var visual = Mod.OptionsSection("Visual").ForSettingsPage();
+            EnableTint = visual.BindBool("EnableTint", true,
                 "把交易所建筑染成金色，便于与木色分馏塔区分。");
-            VerboseLog = Config.Bind("Debug", "VerboseLog", false,
+
+            var debug = Mod.OptionsSection("Debug").ForSettingsPage();
+            VerboseLog = debug.BindBool("VerboseLog", false,
                 "输出交易明细日志。");
-            RequirePower = Config.Bind("Economy", "RequirePower", true,
-                "交易所是否必须通电才工作（与原版建筑一致）。开发期可临时关掉。");
+        }
 
-            try
-            {
-                RegisterProtos();
-            }
-            catch (Exception e)
-            {
-                LogError("RegisterProtos failed", e);
-            }
+        private static void RegisterKeyBinds()
+        {
+            // DSPCore 负责把按键注入原版按键页、保存覆盖，并在按键按下时调用这里。
+            Mod.KeyBind("open-market", StockExchangeLocalization.KeyMarketName, "Alt+Alpha3",
+                UiRuntime.ToggleMarketPanel, CoreKeyAction.Press, KeyConflictMask, canOverride: true);
+            Mod.KeyBind("open-chart", StockExchangeLocalization.KeyChartName, "Alt+Alpha4",
+                UiRuntime.ToggleChartPanel, CoreKeyAction.Press, KeyConflictMask, canOverride: true);
+        }
 
-            try
-            {
-                Harmony.CreateAndPatchAll(typeof(Plugin).Assembly, GUID);
-            }
-            catch (Exception e)
-            {
-                LogError("Harmony patch failed", e);
-            }
-
-            try
-            {
-                RegisterKeyBind();
-            }
-            catch (Exception e)
-            {
-                LogError("keybind register failed", e);
-            }
-
-            try
-            {
-                gameObject.AddComponent<MarketOverlay>();
-            }
-            catch (Exception e)
-            {
-                LogError("MarketOverlay attach failed", e);
-            }
-
-            Logger.LogInfo($"{NAME} v{VERSION} loaded (ids: coin={ItemCoin}, building={ItemExchange})");
+        /// <summary>DSPCore 原生自定义分页：能量币与交易所物品共用一个声明过的分页槽位，由 DSPCore 投影到各物品界面。</summary>
+        private static void RegisterMarketTab()
+        {
+            const string tabIconId = "stockexchange.icon.tab.market";
+            global::DSPCore.Icons.FromEmbedded(tabIconId, Mod.Guid, typeof(Plugin).Assembly, CoinIconResource);
+            MarketTab = Mod.AddTab("market", StockExchangeLocalization.MarketTabNameKey, tabIconId, order: 0);
         }
 
         /// <summary>
-        /// 注册界面按键（默认 Alt+3 行情面板 / Alt+4 K 线图）。CommonAPI 会把它们加进游戏「设置 → 按键」列表，
-        /// 玩家可以自行改绑或清除（自定义键位会随存档保存）。
+        /// DSPCore Data 阶段：使用稳定键声明能量币、交易所建筑、模型克隆与配方。
         /// </summary>
-        private static void RegisterKeyBind()
+        private static void RegisterProtos(ProtoPhaseContext data)
         {
-            ToggleMarketKey = CustomKeyBindSystem.RegisterKeyBindWithReturn<PressKeyBind>(new BuiltinKey
-            {
-                name = "OpenEnergyCoinMarket",
-                key = new CombineKey((int)KeyCode.Alpha3, CombineKey.ALT_COMB, ECombineKeyAction.OnceClick, false),
-                canOverride = true,
-                conflictGroup = KeyBindConflict.MOVEMENT | KeyBindConflict.FLYING | KeyBindConflict.SAILING |
-                                KeyBindConflict.BUILD_MODE_1 | KeyBindConflict.KEYBOARD_KEYBIND,
-            });
+            // 能量币：成品材料，堆叠 500；PNG 直接交给 DSPCore 内嵌图标管线。
+            CoinItem = data.CreateItem("energy-coin", StockExchangeLocalization.CoinNameKey, ItemCoin)
+                .Description(StockExchangeLocalization.CoinDescriptionKey)
+                .Type(EItemType.Material)
+                .StackSize(500)
+                .Grid(MarketTab, 1, 1)
+                .CargoColors(new Color(1.00f, 0.85f, 0.20f), new Color(0.95f, 0.62f, 0.10f))
+                .IconFromEmbedded(typeof(Plugin).Assembly, CoinIconResource)
+                .UnlockAlways()
+                .Configure(item => item.IconTag = "coin")
+                .Build();
 
-            ToggleChartKey = CustomKeyBindSystem.RegisterKeyBindWithReturn<PressKeyBind>(new BuiltinKey
-            {
-                name = "OpenEnergyCoinChart",
-                key = new CombineKey((int)KeyCode.Alpha4, CombineKey.ALT_COMB, ECombineKeyAction.OnceClick, false),
-                canOverride = true,
-                conflictGroup = KeyBindConflict.MOVEMENT | KeyBindConflict.FLYING | KeyBindConflict.SAILING |
-                                KeyBindConflict.BUILD_MODE_1 | KeyBindConflict.KEYBOARD_KEYBIND,
-            });
+            // 交易所建筑：深克隆原版分馏塔物品、模型和预制体；首选模型 1089、物品 6009。
+            ExchangeItem = data.CloneBuilding("exchange", VanillaItemFractionator,
+                    StockExchangeLocalization.ExchangeNameKey, ItemExchange, ModelExchange)
+                .Description(StockExchangeLocalization.ExchangeDescriptionKey)
+                .Type(EItemType.Production)
+                .StackSize(20)
+                .Grid(MarketTab, 1, 2)
+                .BuildBar(category: 4, row: 1, index: 10) // BuildIndex 410，仓储页第 10 格
+                .UnlockByRecipe()
+                .ConfigurePrefab(prefab =>
+                {
+                    // 原版分馏逻辑关闭；传送带兑现在 ExchangeLogic 中完成。
+                    prefab.fracFluidInputMax = 0;
+                    prefab.fracProductOutputMax = 0;
+                    prefab.fracFluidOutputMax = 0;
+                })
+                .Configure(item =>
+                {
+                    item.IconTag = "exchange";
+                    item.BuildIndex = BuildIndexExchange;
+                })
+                .Build();
 
-            // 按键列表里显示的名字；中英文各注册一份，缺省回退到 key 名。
-            try
+            // 构建器 .Icon(...) 会把路径解析为模组资源根；原版 Resources 图标直接经 Icons.BindToProto 保留原始路径。
+            // DSPCore 在派生缓存重建时应用此 Sprite，并在 DataPostLoad 前为无图标配方自动继承产物图标。
+            global::DSPCore.Icons.BindToProto(
+                id: "stockexchange.icon.item.exchange",
+                ownerModGuid: Mod.Guid,
+                assetPath: "Icons/ItemRecipe/fractionator",
+                targetKind: ProtoKind.Item,
+                targetProtoId: ExchangeItem.ID);
+
+            var recipe = data.CreateRecipe("exchange-recipe", ERecipeType.Assemble, 180,
+                    StockExchangeLocalization.ExchangeNameKey, RecipeExchange)
+                .Input(1103, 8) // 钢材
+                .Input(1108, 4) // 石材
+                .Input(1110, 4) // 玻璃
+                .Input(1303, 1) // 处理器
+                .Output("exchange", 1)
+                .Grid(2, 3, 14) // 2314
+                .TimeSpend(180)
+                .Handcraft(false)
+                .Configure(proto =>
+                {
+                    proto.GridIndex = RecipeGridIndexExchange;
+                    proto.Description = StockExchangeLocalization.RecipeDescriptionKey;
+                });
+
+            int techId = UnlockTechId.Value;
+            if (techId > 0)
             {
-                LocalizationModule.RegisterTranslation("OpenEnergyCoinMarket", "Exchange Market", "交易所行情", "Marché");
-                LocalizationModule.RegisterTranslation("KEYOpenEnergyCoinMarket", "Exchange Market", "交易所行情", "Marché");
-                LocalizationModule.RegisterTranslation("OpenEnergyCoinChart", "Exchange Chart", "交易所K线", "Graphique");
-                LocalizationModule.RegisterTranslation("KEYOpenEnergyCoinChart", "Exchange Chart", "交易所K线", "Graphique");
+                recipe.UnlockByTech(techId);
             }
-            catch (Exception e)
-            {
-                LogInfo("keybind string register skipped: " + e.Message);
-            }
-        }
-
-        /// <summary>
-        /// 原型名称/描述的中英文本地化：key 用中文原文，其它语言显示英文。
-        /// 必须在 RegisterProtos 之前注册，否则 LDB 建原型时拿不到翻译。
-        /// </summary>
-        private static void RegisterLocalizedStrings()
-        {
-            try
-            {
-                LocalizationModule.RegisterTranslation("光子证券交易所", "Photon Stock Exchange", "光子证券交易所", "Bourse photonique");
-                LocalizationModule.RegisterTranslation("能量币", "Energy Coin", "能量币", "Pièce d'énergie");
-                LocalizationModule.RegisterTranslation("传送带式证券交易所：两侧进料、中间出料。价格随所在星系不同，并定时刷新。",
-                    "Belt-fed stock exchange: the side belts feed in, the middle belt outputs. Prices differ per star system and refresh periodically.",
-                    "传送带式证券交易所：两侧进料、中间出料。价格随所在星系不同，并定时刷新。",
-                    "Bourse à convoyeurs : entrées latérales, sortie centrale, prix variables selon le système.");
-                LocalizationModule.RegisterTranslation("建造一座光子证券交易所。", "Build a Photon Stock Exchange.",
-                    "建造一座光子证券交易所。", "Construire une Bourse photonique.");
-            }
-            catch (Exception e)
-            {
-                LogInfo("localized strings register skipped: " + e.Message);
-            }
-        }
-
-        private static void RegisterProtos()
-        {
-            using (ProtoRegistry.StartModLoad(GUID))
-            {
-                // 能量币：成品物，堆叠 500
-                CoinItem = ProtoRegistry.RegisterItem(
-                    ItemCoin,
-                    "能量币",
-                    "星际股票交易所的通用货币。可在不同星系之间低买高卖。",
-                    "Icons/ItemRecipe/assembler-4",
-                    ProtoRegistry.GetGridIndex(4, 11, 10),
-                    500,
-                    EItemType.Material,
-                    ProtoRegistry.GetDefaultIconDesc(new UnityEngine.Color(1.00f, 0.85f, 0.20f), new UnityEngine.Color(0.95f, 0.62f, 0.10f)));
-                CoinItem.UnlockKey = -1; // 货币物品本身不靠配方解锁
-                CoinItem.IconTag = "coin";
-
-                // 交易所建筑：Production 类型，靠配方建造
-                ExchangeItem = ProtoRegistry.RegisterItem(
-                    ItemExchange,
-                    "光子证券交易所",
-                    "传送带式证券交易所：两侧进料、中间出料。价格随所在星系不同，并定时刷新。",
-                    "Icons/ItemRecipe/fractionator",
-                    ProtoRegistry.GetGridIndex(4, 10, 3),
-                    20,
-                    EItemType.Production,
-                    ProtoRegistry.GetDefaultIconDesc(new UnityEngine.Color(1.00f, 0.78f, 0.25f), new UnityEngine.Color(0.42f, 0.30f, 0.10f)));
-                ExchangeItem.IconTag = "exchange";
-
-                ExchangeRecipe = ProtoRegistry.RegisterRecipe(
-                    RecipeExchange,
-                    ERecipeType.Assemble,
-                    180,
-                    ExchangeRecipeInputs,
-                    ExchangeRecipeCounts,
-                    new[] { ItemExchange },
-                    new[] { 1 },
-                    "建造一座光子证券交易所。",
-                    UnlockTechId.Value,
-                    RecipeGridIndexExchange,
-                    "光子证券交易所",
-                    "");
-                ExchangeRecipe.Handcraft = false;
-
-                // 复用原版分馏塔 prefab：三个传送带口（中间出、两侧进）与 FractionatorComponent 行为均由原版提供
-                ExchangeModel = ProtoRegistry.RegisterModel(
-                    ModelExchange,
-                    ExchangeItem,
-                    "Entities/Prefabs/fractionator",
-                    null,
-                    new[] { 53, 11, 12, 1, 40 },
-                    0);
-
-                ExchangeItem.BuildIndex = BuildIndexExchange;
-                ExchangeItem.UnlockKey = 0;
-
-                ProtoRegistry.onLoadingFinished += OnLoadingFinished;
-            }
-
+            ExchangeRecipe = recipe.Build();
             Registered = true;
+
+            LogAlways($"[DSPCore/StockExchange] Data registered: coin={CoinItem.ID}, building={ExchangeItem.ID}, recipe={ExchangeRecipe.ID}, model={ExchangeItem.ModelIndex}");
         }
 
         /// <summary>
-        /// 原型全部加载完毕：此时 prefabDesc / LDB 可用，可安全改图标、改模型属性与染色。
+        /// DSPCore DataPostLoad：原型缓存与基础图标已经就绪，再应用本模组的金色涂装与调色图标。
         /// </summary>
-        private static void OnLoadingFinished()
+        private static void ApplyClientPresentation()
         {
             try
             {
-                // 图标使用注册时生成的 iconDesc（金色调色板），不依赖额外贴图文件。
-                var model = ExchangeModel ?? LDB.models.Select(ModelExchange);
+                var model = ExchangeItem != null && ExchangeItem.ModelIndex > 0 ? LDB.models.Select(ExchangeItem.ModelIndex) : null;
                 var src = LDB.models.Select(VanillaModelFractionator);
                 if (model != null && model.prefabDesc != null && src != null && src.prefabDesc != null)
                 {
+                    // CloneBuilding 已深克隆这些值；这里保留显式覆盖，确保 prefab 参数始终跟随原版分馏塔。
                     model.HpMax = src.HpMax;
                     model.prefabDesc.workEnergyPerTick = src.prefabDesc.workEnergyPerTick;
                     model.prefabDesc.idleEnergyPerTick = src.prefabDesc.idleEnergyPerTick;
-
-                    // 关闭原版分馏逻辑（我方在 GameTick Postfix 里用传送带直接结算交易）
                     model.prefabDesc.fracFluidInputMax = 0;
                     model.prefabDesc.fracProductOutputMax = 0;
                     model.prefabDesc.fracFluidOutputMax = 0;
 
                     if (EnableTint != null && EnableTint.Value)
                     {
-                        TintModel(model, new UnityEngine.Color(1.00f, 0.78f, 0.25f));
+                        TintModel(model, new Color(1.00f, 0.78f, 0.25f));
                     }
                 }
 
-                // 交易所图标：取原版分馏塔图标，按模型金色调色（若贴图可读）
+                // DSPCore 已负责加载内嵌能量币图标；这里只为交易所生成运行时金色调色版。
                 TryApplyGoldFractionatorIcon();
-
-                // 能量币图标：内嵌 PNG -> Sprite（蓝色边 + 白色塑料币面 + 黄色闪电）
-                try
-                {
-                    var coinSprite = LoadEmbeddedSprite(CoinIconResource);
-                    if (coinSprite != null && CoinItem != null)
-                    {
-                        SetItemIconSprite(CoinItem, coinSprite);
-                        LogInfo("coin icon replaced: " + coinSprite.rect.width + "x" + coinSprite.rect.height);
-                    }
-                }
-                catch (Exception e)
-                {
-                    LogError("coin icon load failed", e);
-                }
-
-                Instance?.Logger.LogInfo("protos ready: energy-coin exchange registered");
+                Instance?.Logger.LogInfo("protos ready: energy-coin exchange registered on DSPCore");
             }
             catch (Exception e)
             {
-                LogError("OnLoadingFinished failed", e);
+                LogError("DataPostLoad presentation failed", e);
             }
         }
 
-        /// <summary>
-        /// 把模型的第一个材质（主体）换成金色副本；玻璃/黑色材质保持原样。
-        /// </summary>
-        private static void TintModel(ModelProto model, UnityEngine.Color color)
+        /// <summary>把模型的第一个材质（主体）换成金色副本；玻璃/黑色材质保持原样。</summary>
+        private static void TintModel(ModelProto model, Color color)
         {
             var desc = model.prefabDesc;
             if (desc == null)
@@ -343,7 +304,7 @@ namespace StockExchange
                         {
                             continue;
                         }
-                        var tinted = new UnityEngine.Material(mats[i]) { color = color };
+                        var tinted = new Material(mats[i]) { color = color };
                         desc.lodMaterials[lod][i] = tinted;
                     }
                 }
@@ -351,15 +312,13 @@ namespace StockExchange
 
             if (desc.materials != null && desc.materials.Length > 0 && desc.materials[0] != null)
             {
-                desc.materials[0] = new UnityEngine.Material(desc.materials[0]) { color = color };
+                desc.materials[0] = new Material(desc.materials[0]) { color = color };
             }
         }
 
-        private const string CoinIconResource = "StockExchange.coin.png";
+        private static Sprite goldExchangeIconSprite;
 
-        private static UnityEngine.Sprite goldExchangeIconSprite;
-
-        /// <summary>把原版分馏塔图标按金色模型调色，作为交易所物品图标。</summary>
+        /// <summary>把原版分馏塔图标按金色模型调色，作为交易所物品图标（纯运行时着色，不依赖外部贴图文件）。</summary>
         private static void TryApplyGoldFractionatorIcon()
         {
             try
@@ -368,11 +327,11 @@ namespace StockExchange
                 var sp = srcItem != null ? srcItem.iconSprite : null;
                 if (sp == null)
                 {
-                    LogInfo("[icon] vanilla fractionator sprite missing");
+                    Instance?.Logger.LogWarning("[icon] vanilla fractionator sprite missing");
                     return;
                 }
                 var tex = sp.texture;
-                LogInfo(string.Format("[icon] frac sprite tex={0} readable={1} size={2}x{3} rect={4}",
+                LogAlways(string.Format("[icon] frac sprite tex={0} readable={1} size={2}x{3} rect={4}",
                     tex != null ? tex.name : "null", tex != null && tex.isReadable,
                     tex != null ? tex.width : 0, tex != null ? tex.height : 0, sp.rect));
                 if (tex == null || !tex.isReadable)
@@ -385,7 +344,6 @@ namespace StockExchange
                 for (int i = 0; i < pixels.Length; i++)
                 {
                     var p = pixels[i];
-                    // 用亮度作底，再按模型金色 (1.00, 0.78, 0.24) 着色，避免整张图变暗、发绿
                     float lum = p.r > p.g ? (p.r > p.b ? p.r : p.b) : (p.g > p.b ? p.g : p.b);
                     lum = Math.Min(1f, lum * 1.12f);
                     p.r = lum;
@@ -393,15 +351,15 @@ namespace StockExchange
                     p.b = lum * 0.24f;
                     pixels[i] = p;
                 }
-                var tinted = new UnityEngine.Texture2D(w, h, UnityEngine.TextureFormat.RGBA32, false);
+                var tinted = new Texture2D(w, h, TextureFormat.RGBA32, false);
                 tinted.SetPixels(pixels);
                 tinted.Apply();
-                goldExchangeIconSprite = UnityEngine.Sprite.Create(tinted, new UnityEngine.Rect(0f, 0f, w, h), new UnityEngine.Vector2(0.5f, 0.5f), 100f);
+                goldExchangeIconSprite = Sprite.Create(tinted, new Rect(0f, 0f, w, h), new Vector2(0.5f, 0.5f), 100f);
                 if (ExchangeItem != null)
                 {
                     SetItemIconSprite(ExchangeItem, goldExchangeIconSprite);
                 }
-                LogInfo("[icon] gold fractionator icon applied: " + w + "x" + h);
+                LogAlways("[icon] gold fractionator icon applied: " + w + "x" + h);
             }
             catch (Exception e)
             {
@@ -409,56 +367,32 @@ namespace StockExchange
             }
         }
 
-
-        /// <summary>ItemProto.iconSprite 是只读属性，只能通过私有字段 _iconSprite 替换。</summary>
-        private static void SetItemIconSprite(ItemProto item, UnityEngine.Sprite sprite)
+        /// <summary>ItemProto.iconSprite 是只读属性，通过私有字段 _iconSprite 替换为运行时调色 Sprite。</summary>
+        private static void SetItemIconSprite(ItemProto item, Sprite sprite)
         {
             var field = typeof(ItemProto).GetField("_iconSprite", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
-            if (field != null)
-            {
-                field.SetValue(item, sprite);
-            }
+            field?.SetValue(item, sprite);
         }
 
-        private static UnityEngine.Sprite coinIconSprite;
-
-        private static UnityEngine.Sprite LoadEmbeddedSprite(string resourceName)
+        private static void Cleanup()
         {
-            if (coinIconSprite != null)
+            if (cleanedUp)
             {
-                return coinIconSprite;
+                return;
             }
-            var asm = typeof(Plugin).Assembly;
-            using (var stream = asm.GetManifestResourceStream(resourceName))
+            cleanedUp = true;
+            try
             {
-                if (stream == null || stream.Length == 0)
+                UiRuntime.Shutdown();
+                if (Harmony != null)
                 {
-                    return null;
+                    Harmony.UnpatchSelf();
+                    Harmony = null;
                 }
-                var bytes = new byte[stream.Length];
-                int read = 0;
-                while (read < bytes.Length)
-                {
-                    int n = stream.Read(bytes, read, bytes.Length - read);
-                    if (n <= 0)
-                    {
-                        break;
-                    }
-                    read += n;
-                }
-                var tex = new UnityEngine.Texture2D(2, 2, UnityEngine.TextureFormat.RGBA32, false);
-                if (!UnityEngine.ImageConversion.LoadImage(tex, bytes))
-                {
-                    return null;
-                }
-                tex.filterMode = UnityEngine.FilterMode.Bilinear;
-                tex.wrapMode = UnityEngine.TextureWrapMode.Clamp;
-                coinIconSprite = UnityEngine.Sprite.Create(
-                    tex,
-                    new UnityEngine.Rect(0f, 0f, tex.width, tex.height),
-                    new UnityEngine.Vector2(0.5f, 0.5f),
-                    100f);
-                return coinIconSprite;
+            }
+            catch (Exception e)
+            {
+                LogError("DSPCore cleanup failed", e);
             }
         }
 

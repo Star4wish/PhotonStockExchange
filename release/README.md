@@ -64,14 +64,15 @@ Every star system has its own price. Prices refresh every 10 minutes and move up
 ## 安装 / Installation
 
 - **R2 / Thunderstore**：直接安装，依赖会自动处理。· Install directly; dependencies are handled automatically.
-- **手动安装 Manual**：需要先装 [CommonAPI](https://thunderstore.io/c/dyson-sphere-program/p/CommonAPI/CommonAPI/)（它会自动带上 BepInEx 与 LDBTool），然后把 `plugins/DSP-StockExchange/DSP-StockExchange.dll` 放到 `BepInEx/plugins/DSP-StockExchange/`。
-  Install [CommonAPI](https://thunderstore.io/c/dyson-sphere-program/p/CommonAPI/CommonAPI/) first (it brings BepInEx and LDBTool), then put `plugins/DSP-StockExchange/DSP-StockExchange.dll` into `BepInEx/plugins/DSP-StockExchange/`.
+- **手动安装 Manual**：先装 BepInEx 5.4.17 与 [DSPCore 0.2.0](https://github.com/DSPModding/DSPCore)，再把 `plugins/DSP-StockExchange/DSP-StockExchange.dll`（以及 DSPCore 包内 `patchers/DSPCore.Preloader.dll`、`plugins/DSPCore/`）放到对应 BepInEx 目录。无需安装 CommonAPI 或 LDBTool。
+  Install BepInEx 5.4.17 and [DSPCore 0.2.0](https://github.com/DSPModding/DSPCore), then put `plugins/DSP-StockExchange/DSP-StockExchange.dll` into `BepInEx/plugins/DSP-StockExchange/` (and merge DSPCore's `patchers/` and `plugins/` directories). CommonAPI and LDBTool are not required and this mod has no references to them.
 
 ## 兼容性 / Compatibility
 
 - 物品 ID / Item IDs：能量币 `6008`、光子证券交易所 `6009`；配方 `6010`；模型 `667`；建造菜单位置 `BuildIndex = 410`。
 - 与 **星环（ProjectOrbitalRing）**、**创世之书（GenesisBook）** 的 ID 区间不重叠，可同时安装。· ID ranges do not overlap with ProjectOrbitalRing / GenesisBook.
 - 与 **万物分馏（FractionateEverything）** 同用分馏塔原型，但各自注册独立模型，互不影响。· Shares the fractionator prefab with FractionateEverything but registers its own model.
+- 0.2.0 改用 DSPCore 的字符串稳定键原型、原生 Options/KeyBind/Lifecycle；旧版配置或存档不承诺直接兼容。游戏内功能仍由游戏级 Harmony 补丁接管传送带结算、拆除退款与原版分馏窗口。· 0.2.0 uses DSPCore stable-key prototypes, Options, KeyBind callbacks and lifecycle. Old configuration/save compatibility is not guaranteed; game-level Harmony patches remain for runtime behavior DSPCore does not own.
 
 ## 已知问题 / Known issues
 

@@ -1,5 +1,4 @@
-﻿using System;
-using HarmonyLib;
+using System;
 using UnityEngine;
 
 namespace StockExchange
@@ -18,7 +17,7 @@ namespace StockExchange
     }
 
     /// <summary>
-    /// 交易所运行时逻辑：每帧（由 MarketOverlay.Update 驱动，按 gameTick 去重）结算所有“交易所”类型分馏塔。
+    /// 交易所运行时逻辑：每帧（由 DSPCore Lifecycle.OnUpdate → UiRuntime.UpdateRuntime 驱动，按 gameTick 去重）结算所有“交易所”类型分馏塔。
     /// 原版分馏逻辑已被 PrefabDesc.frac*Max = 0 关闭，这里直接操作传送带。
     /// 状态全部存放在 FractionatorComponent 自带且会被存档保存的字段里：
     ///   fluidInputCount  = 待兑换的输入缓冲（买入帆时是太阳帆；卖出/买光子时是能量币）
@@ -125,7 +124,7 @@ namespace StockExchange
         }
 
         /// <summary>
-        /// 每帧驱动入口（由 MarketOverlay.Update 调用）。
+        /// 每帧驱动入口（由 UiRuntime.UpdateRuntime 调用）。
         /// 同一 gameTick 内只结算一次，避免与 Harmony 补丁重复。
         /// </summary>
         internal static void TickAll()

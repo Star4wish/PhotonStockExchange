@@ -1,11 +1,11 @@
 {
-  "name": "DSP_StockExchange",
-  "description": "Belt-fed energy-coin exchange terminal: buy/sell coins against solar sails at per-star-system prices that refresh every 5 minutes. Uses the vanilla fractionator model and prefab.",
-  "version_number": "0.1.0",
+  "name": "PhotonStockExchange",
+  "description": "DSPCore 0.2.0 native refactor of the belt-fed energy-coin exchange: trade solar sails and energy coins at per-system prices, or exchange coins for critical photons.",
+  "version_number": "0.2.0",
   "dependencies": [
-    "CommonAPI-CommonAPI-1.6.7",
-    "xiaoye97-LDBTool-2.0.0"
+    "xiaoye97-BepInEx-5.4.17",
+    "DSPModding-DSPCore-0.2.0"
   ],
   "website_url": "",
-  "FullName": "DSP_StockExchange"
+  "FullName": "PhotonStockExchange"
 }

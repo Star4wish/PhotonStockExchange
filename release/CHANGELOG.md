@@ -1,5 +1,17 @@
 # Changelog / 更新日志
 
+## 0.2.0
+
+中文：
+- **DSPCore 0.2.0 原生重构**：入口改为 `DspCore.Bind(this)`，唯一旧式框架前置为 DSPCore；彻底移除 CommonAPI、LDBTool 包引用、旧按键/本地化/原型注册 API。
+- 能量币、交易所建筑与配方改由 DSPCore Data 阶段稳定键构建器注册：首选 ID 仍为 6008 / 6009 / 6010；旧模型编号 667 已被占用，新版首选 1089（DSPCore 在干净基线亦分配 1089），运行时始终读取稳定解析后的实际 ID。能量币内嵌 PNG 由 DSPCore 图标管线加载，建筑深克隆原版分馏塔并关闭原版分馏容量；物品迁入通过 `Mod.AddTab` 声明的 DSPCore 原生自定义分页，旧版未声明格位不再保留。
+- 十项配置改由 DSPCore OptionsSection 托管并显示在游戏「模组设置」；Alt+3/Alt+4 由 DSPCore KeyBind 回调提供并可在原版按键页改绑；每帧输入轮询由 DSPCore Lifecycle 驱动。
+- 保留游戏级 Harmony 玩法补丁（交易备用结算、科技解锁、两条拆除退款路径、原版分馏塔窗口展示）；这些补丁经 DSPCore 条件补丁平台装配与诊断。
+- 货币/建筑/配方文本迁入 DSPCore 本地化表；旧存档和旧配置兼容不在本次目标内。
+
+English:
+- Native DSPCore 0.2.0 refactor: the plugin now binds through `DspCore.Bind(this)` and has no CommonAPI/LDBTool references or calls. Prototype IDs remain 6008/6009/6010 with preferred model 667. All ten settings use DSPCore OptionsSection, hotkeys are DSPCore KeyBind callbacks, and runtime polling uses Lifecycle. Game-level Harmony patches remain for trading, unlock, refunds and the fractionator window.
+
 ## 0.1.2
 
 中文：

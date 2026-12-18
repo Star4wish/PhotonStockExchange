@@ -1,10 +1,10 @@
-﻿using System;
+using System;
 
 namespace StockExchange
 {
     /// <summary>
     /// 极简本地化：游戏语言为中文（简/繁）时显示中文，其它语言显示英文。
-    /// IMGUI 面板的文案在运行时按此切换；物品/建筑名称与描述由 CommonAPI 的 LocalizationModule 负责。
+    /// DSPCore UiWindow 界面里的动态文案在运行时按此切换；物品/建筑名称与描述由 DSPCore 的本地化表负责。
     /// </summary>
     internal static class L10N
     {
