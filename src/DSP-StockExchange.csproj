@@ -1,20 +1,20 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <!--
-    光子证券交易所 (Photon Stock Exchange) — DSPCore 0.2.0 原生重构版。
-    net472 与随 DSPCore 0.2.0 分发的 BepInEx 5.4.17 / Harmony 2.5.5 对齐。
+    光子证券交易所 (Photon Stock Exchange) — DSPCore 0.3.0 原生重构版。
+    net472 与随 DSPCore 0.3.0 分发的 BepInEx 5.4.17 / Harmony 2.5.5 对齐。
     输出目录只需要 DSP-StockExchange.dll；BepInEx、Harmony、游戏与 DSPCore 全部 Private=false。
-    DSPCore 仅作为编译期作者引用（refs/DSPCore.dll 来自官方 DSPModding-DSPCore-0.2.0.zip），运行时由前置提供。
+    DSPCore 仅作为编译期作者引用（refs/DSPCore.dll 来自官方 DSPModding-DSPCore-0.3.0.zip），运行时由前置提供。
   -->
   <PropertyGroup>
     <TargetFramework>net472</TargetFramework>
     <LangVersion>latest</LangVersion>
     <AssemblyName>DSP-StockExchange</AssemblyName>
     <RootNamespace>StockExchange</RootNamespace>
-    <Version>0.2.1</Version>
-    <AssemblyVersion>0.2.1.0</AssemblyVersion>
-    <FileVersion>0.2.1.0</FileVersion>
-    <InformationalVersion>0.2.1</InformationalVersion>
+    <Version>0.3.0</Version>
+    <AssemblyVersion>0.3.0.0</AssemblyVersion>
+    <FileVersion>0.3.0.0</FileVersion>
+    <InformationalVersion>0.3.0</InformationalVersion>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
     <DebugType>none</DebugType>
     <Deterministic>true</Deterministic>
@@ -33,7 +33,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <!-- 与 DSPCore 0.2.0 的运行时基线一致：使用游戏实际携带的 BepInEx 5.4.17 与其内置 Harmony，不引入旧 API 包。 -->
+    <!-- 与 DSPCore 0.3.0 的运行时基线一致：使用游戏实际携带的 BepInEx 5.4.17 与其内置 Harmony，不引入旧 API 包。 -->
     <Reference Include="BepInEx">
       <HintPath>$(BepInExLibDir)\BepInEx.dll</HintPath>
       <Private>false</Private>
@@ -68,6 +68,14 @@
     </Reference>
     <Reference Include="UnityEngine.UI">
       <HintPath>$(RefsDir)\UnityEngine.UI.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.UIModule">
+      <HintPath>$(RefsDir)\UnityEngine.UIModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.ImageConversionModule">
+      <HintPath>$(RefsDir)\UnityEngine.ImageConversionModule.dll</HintPath>
       <Private>false</Private>
     </Reference>
   </ItemGroup>

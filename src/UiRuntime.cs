@@ -1,100 +1,280 @@
 using System;
 using DSPCore;
 using UnityEngine;
+using UnityEngine.UI;
 
 namespace StockExchange
 {
+    /// <summary>防 5x HDR 过曝校准色板（与 DSPCore 0.3.0 UiPageLayout / 设计原型完全一致，绕开 DSPCore 0.3.0 中 UiTextTone 误标 internal 的可见性问题）。</summary>
+    internal enum StockTone
+    {
+        Body,
+        Title,
+        Muted,
+        Accent,
+        Positive,
+        Warning,
+        Gold,
+    }
+
+    internal static class StockPalette
+    {
+        internal static readonly Color Body = new Color(0.784f, 0.847f, 0.894f, 1f);
+        internal static readonly Color Title = new Color(0.847f, 0.925f, 0.969f, 1f);
+        internal static readonly Color Muted = new Color(0.494f, 0.596f, 0.678f, 1f);
+        internal static readonly Color Accent = new Color(0.380f, 0.784f, 0.933f, 1f);
+        internal static readonly Color Positive = new Color(0.322f, 0.812f, 0.510f, 1f);
+        internal static readonly Color Warning = new Color(0.910f, 0.424f, 0.388f, 1f);
+        internal static readonly Color Gold = new Color(0.910f, 0.722f, 0.361f, 1f);
+
+        internal static readonly Color CardFill = new Color(0.067f, 0.110f, 0.169f, 0.78f);
+        internal static readonly Color FooterFill = new Color(0.047f, 0.075f, 0.118f, 0.85f);
+        internal static readonly Color CardBorder = new Color(0.541f, 0.706f, 0.800f, 0.24f);
+        internal static readonly Color HeaderBorder = new Color(0.380f, 0.784f, 0.933f, 0.45f);
+        internal static readonly Color CardHeaderSep = new Color(0.541f, 0.706f, 0.800f, 0.16f);
+        internal static readonly Color RowDivider = new Color(0.541f, 0.706f, 0.800f, 0.12f);
+        internal static readonly Color StrongAccent = new Color(0.922f, 0.631f, 0.239f, 1f);
+        internal static readonly Color NavAccent = new Color(0.353f, 0.776f, 0.933f, 1f);
+
+        internal static Color Resolve(StockTone tone)
+        {
+            switch (tone)
+            {
+                case StockTone.Title: return Title;
+                case StockTone.Muted: return Muted;
+                case StockTone.Accent: return Accent;
+                case StockTone.Positive: return Positive;
+                case StockTone.Warning: return Warning;
+                case StockTone.Gold: return Gold;
+                default: return Body;
+            }
+        }
+
+        internal static void Apply(Text target, StockTone tone)
+        {
+            if (target != null) target.color = Resolve(tone);
+        }
+    }
+
+    /// <summary>完全基于 DSPCore 0.3.0 公开 API（Ui.*）与 UGUI 原语的轻量布局助手。</summary>
+    internal static class StockUi
+    {
+        internal static void NormalizeTopLeft(RectTransform rt, float left, float top)
+        {
+            if (rt == null) return;
+            rt.anchorMin = new Vector2(0f, 1f);
+            rt.anchorMax = new Vector2(0f, 1f);
+            rt.pivot = new Vector2(0f, 1f);
+            rt.anchoredPosition = new Vector2(left, -top);
+        }
+
+        internal static void NormalizeTopLeft(Component comp, float left, float top)
+        {
+            if (comp != null) NormalizeTopLeft(comp.GetComponent<RectTransform>(), left, top);
+        }
+
+        internal static RectTransform CreateFlatPanel(
+            RectTransform parent, float left, float top, float width, float height,
+            string name, Color fillColor, bool showFrame = false, Color? frameColor = null)
+        {
+            var go = new GameObject(name, typeof(RectTransform), typeof(Image));
+            var rt = go.GetComponent<RectTransform>();
+            rt.SetParent(parent, false);
+            NormalizeTopLeft(rt, left, top);
+            rt.sizeDelta = new Vector2(width, height);
+            var img = go.GetComponent<Image>();
+            img.color = fillColor;
+            img.raycastTarget = false;
+
+            if (showFrame)
+            {
+                Color fc = frameColor ?? StockPalette.CardBorder;
+                AddHorizontalDivider(rt, 0f, 0f, width, fc, 1f, name + "-ft");
+                AddHorizontalDivider(rt, 0f, height - 1f, width, fc, 1f, name + "-fb");
+                AddVerticalDivider(rt, 0f, 0f, height, fc, 1f, name + "-fl");
+                AddVerticalDivider(rt, width - 1f, 0f, height, fc, 1f, name + "-fr");
+            }
+            return rt;
+        }
+
+        internal static RectTransform CreateContentCard(
+            RectTransform parent, float left, float top, float width, float height,
+            string name, bool showAccent = false)
+        {
+            var rt = CreateFlatPanel(parent, left, top, width, height, name,
+                StockPalette.CardFill, showFrame: true, frameColor: StockPalette.CardBorder);
+            if (showAccent)
+            {
+                CreateFlatPanel(rt, 0f, 0f, 3f, height, name + "-accent", StockPalette.StrongAccent);
+            }
+            return rt;
+        }
+
+        internal static RectTransform CreateFooterCard(
+            RectTransform parent, float left, float top, float width, float height, string name)
+        {
+            return CreateFlatPanel(parent, left, top, width, height, name,
+                StockPalette.FooterFill, showFrame: true, frameColor: StockPalette.RowDivider);
+        }
+
+        internal static RectTransform AddHorizontalDivider(
+            RectTransform parent, float left, float top, float width,
+            Color? color = null, float thickness = 1f, string name = "h-div")
+        {
+            return CreateFlatPanel(parent, left, top, width, thickness, name, color ?? StockPalette.RowDivider);
+        }
+
+        internal static RectTransform AddVerticalDivider(
+            RectTransform parent, float left, float top, float height,
+            Color? color = null, float thickness = 1f, string name = "v-div")
+        {
+            return CreateFlatPanel(parent, left, top, thickness, height, name, color ?? StockPalette.RowDivider);
+        }
+
+        internal static Text AddText(
+            RectTransform parent, float left, float top, float width, float height,
+            string text, int fontSize, Color color,
+            TextAnchor align = TextAnchor.MiddleLeft, string name = "text")
+        {
+            Text t = Ui.Text(parent, left, top + height * 0.5f, text ?? string.Empty, fontSize, name);
+            if (t != null)
+            {
+                var rt = t.rectTransform;
+                NormalizeTopLeft(rt, left, top);
+                rt.sizeDelta = new Vector2(width, height);
+                t.alignment = align;
+                t.color = color;
+                t.horizontalOverflow = HorizontalWrapMode.Wrap;
+                t.verticalOverflow = VerticalWrapMode.Overflow;
+                t.raycastTarget = false;
+            }
+            return t;
+        }
+    }
+
     /// <summary>
-    /// DSPCore 通用 UI（UGUI）运行时入口：
-    ///   - DSPCore KeyBind 回调开关行情 / K 线窗口；
-    ///   - DSPCore Lifecycle.OnUpdate 每帧驱动交易结算与 Esc 关闭；
-    ///   - 窗口本体全部是 DSPCore.UiWindow 子类（MarketWindow / ChartWindow / ExchangeWindow）。
-    /// 不再使用任何 IMGUI（OnGUI / GUIStyle / GUI.DrawTexture）或手写鼠标命中矩形。
+    /// DSPCore 0.3.0 UI 运行时入口与共享工具（v0.3.0）。
+    /// 不再驱动模拟 tick（已收口至 InternalUpdate Prefix），不再手写 Esc 拦截（交给 DSPCore 统一 E/Esc 优先级栈）。
     /// </summary>
     internal static class UiRuntime
     {
-        internal static void UpdateRuntime()
+        internal static int CurrentLanguageRevision
         {
-            try
+            get
             {
-                if (GameMain.data != null)
+                try
                 {
-                    ExchangeLogic.TickAll();
+                    return Localization.CurrentLanguageLCID;
                 }
-                HandleEscape();
-            }
-            catch (Exception e)
-            {
-                Plugin.LogError("ui runtime update failed", e);
+                catch
+                {
+                    return 0;
+                }
             }
         }
 
-        /// <summary>DSPCore KeyBind 回调：交易所行情（默认 Alt+3），与 K 线窗口互斥。</summary>
-        internal static void ToggleMarketPanel()
+        internal static void ToggleTerminalWindow()
         {
             try
             {
-                if (!CanCreateWindows())
-                {
-                    return;
-                }
-                MarketWindow win = MarketWindow.Current;
-                if (win != null && win.active)
+                if (!CanCreateWindows()) return;
+                StockTerminalWindow win = StockTerminalWindow.Current;
+                if (win != null && !win.destroyed && win.active)
                 {
                     win.Close();
                     return;
                 }
-                win = MarketWindow.EnsureCreated();
-                if (win == null)
-                {
-                    return;
-                }
-                ChartWindow.CloseIfOpen();
-                win.Open();
+                win = StockTerminalWindow.EnsureCreated();
+                win?.Open();
             }
             catch (Exception e)
             {
-                Plugin.LogError("toggle market window failed", e);
+                Plugin.LogError("toggle stock terminal failed", e);
             }
         }
 
-        /// <summary>DSPCore KeyBind 回调：能量币 K 线（默认 Alt+4），与行情窗口互斥。</summary>
-        internal static void ToggleChartPanel()
+        internal static void OpenTerminalForStar(StarData star)
         {
             try
             {
-                if (!CanCreateWindows())
-                {
-                    return;
-                }
-                ChartWindow win = ChartWindow.Current;
-                if (win != null && win.active)
+                if (!CanCreateWindows()) return;
+                StockTerminalWindow win = StockTerminalWindow.EnsureCreated();
+                if (win == null) return;
+                if (!win.active) win.Open();
+                win.FocusStar(star);
+            }
+            catch (Exception e)
+            {
+                Plugin.LogError("open terminal for star failed", e);
+            }
+        }
+
+        internal static void ToggleMiniTicker()
+        {
+            try
+            {
+                if (!CanCreateWindows()) return;
+                MiniTickerOverlay win = MiniTickerOverlay.Current;
+                if (win != null && !win.destroyed && win.active)
                 {
                     win.Close();
                     return;
                 }
-                win = ChartWindow.EnsureCreated();
-                if (win == null)
-                {
-                    return;
-                }
-                MarketWindow.CloseIfOpen();
-                win.Open();
+                win = MiniTickerOverlay.EnsureCreated();
+                win?.Open();
             }
             catch (Exception e)
             {
-                Plugin.LogError("toggle chart window failed", e);
+                Plugin.LogError("toggle mini ticker failed", e);
             }
         }
 
-        /// <summary>插件销毁 / DSPCore Lifecycle.OnDestroyed：关闭本模组登记的窗口。</summary>
+        internal static void OpenMiniTickerForStar(StarData star)
+        {
+            try
+            {
+                if (star != null && GameMain.galaxy != null)
+                {
+                    ExchangeState.PrefPinnedStarIndex = star.index;
+                    ExchangeState.PrefPinnedStarSeed = star.seed;
+                    ExchangeState.PrefPinnedGalaxySeed = GameMain.galaxy.seed;
+                    ExchangeState.SaveGlobalPrefs();
+                }
+                if (!CanCreateWindows()) return;
+                MiniTickerOverlay win = MiniTickerOverlay.EnsureCreated();
+                if (win == null) return;
+                if (!win.active) win.Open();
+                win.ForceRefresh();
+            }
+            catch (Exception e)
+            {
+                Plugin.LogError("open mini ticker for star failed", e);
+            }
+        }
+
+        /// <summary>S-H2：新档 / 读档前关闭全部浮窗并复位静态市场状态，避免跨档串档。</summary>
+        internal static void OnGameReset()
+        {
+            try
+            {
+                ExchangeState.ResetAll();
+                StockTerminalWindow.CloseAndInvalidate();
+                MiniTickerOverlay.CloseAndInvalidate();
+                ExchangeInspectorWindow.ResetSnapshot();
+            }
+            catch (Exception e)
+            {
+                Plugin.LogError("ui game reset failed", e);
+            }
+        }
+
         internal static void Shutdown()
         {
             try
             {
-                ExchangeWindow.Destroy();
-                MarketWindow.Destroy();
-                ChartWindow.Destroy();
+                StockTerminalWindow.DestroyInstance();
+                MiniTickerOverlay.DestroyInstance();
+                ExchangeInspectorWindow.DestroyStatic();
             }
             catch (Exception e)
             {
@@ -102,60 +282,132 @@ namespace StockExchange
             }
         }
 
-        private static void HandleEscape()
-        {
-            if (!Input.GetKeyDown(KeyCode.Escape))
-            {
-                return;
-            }
-            // 旧版 IMGUI 面板的 Esc 行为保持不变：优先关闭行情、其次 K 线。
-            // 交易所窗口是原版建筑检视窗口的替代界面：Esc 交给原版 UIGame 关闭 UIFractionatorWindow，
-            // ExchangeWindow 在 _OnUpdate 中检测到原版检视窗口已关闭后同步关闭自己。
-            if (MarketWindow.CloseIfOpen())
-            {
-                return;
-            }
-            ChartWindow.CloseIfOpen();
-        }
-
-        /// <summary>DSPCore UI 模板是否已在游戏内就绪（绝不在插件 Awake / 主菜单阶段创建窗口）。</summary>
         internal static bool CanCreateWindows()
         {
-            UIRoot root = UIRoot.instance;
-            if (root == null)
+            if (DSPGame.IsMenuDemo || !GameMain.isRunning || GameMain.data == null)
             {
                 return false;
             }
+            UIRoot root = UIRoot.instance;
+            if (root == null) return false;
             UIGame ui = root.uiGame;
             if (ui == null || ui.inserterWindow == null || ui.tankWindow == null || ui.assemblerWindow == null)
             {
                 return false;
             }
-            return UiWindowManager.Initialized;
+            return true;
         }
 
-        /// <summary>当前处于打开状态的原版分馏塔窗口（未打开或正在关闭时返回 null）。</summary>
-        internal static UIFractionatorWindow GetOpenFractionatorWindow()
+        internal static void GetParentSize(RectTransform parent, out float width, out float height)
+        {
+            width = parent != null ? parent.rect.width : 1920f;
+            height = parent != null ? parent.rect.height : 1080f;
+            if (width <= 1f) width = 1920f;
+            if (height <= 1f) height = 1080f;
+        }
+
+        /// <summary>视口安全钳位：确保窗口在 1280×720 及 150% UI 缩放下不飞出屏幕。</summary>
+        internal static void ClampAndPlaceWindow(RectTransform root, float winW, float winH, float desiredLeft, float desiredTop)
+        {
+            if (root == null) return;
+            RectTransform parent = root.parent as RectTransform;
+            GetParentSize(parent, out float pw, out float ph);
+            float left = desiredLeft;
+            float top = desiredTop;
+            const float margin = 8f;
+            if (left + winW > pw - margin) left = (pw - winW) * 0.5f;
+            if (top + winH > ph - margin) top = (ph - winH) * 0.5f;
+            if (left < margin) left = margin;
+            if (top < margin) top = margin;
+            root.anchoredPosition = new Vector2(
+                -pw * 0.5f + winW * 0.5f + left,
+                ph * 0.5f - winH * 0.5f - top);
+        }
+
+        internal static void ToggleNavigation(StarData star)
         {
             try
             {
-                UIRoot root = UIRoot.instance;
-                UIGame uiGame = root != null ? root.uiGame : null;
-                if (uiGame == null)
-                {
-                    return null;
-                }
-                UIFractionatorWindow window = uiGame.fractionatorWindow;
-                if (window == null || !window.active || window.fractionatorId <= 0 || window.factorySystem == null)
-                {
-                    return null;
-                }
-                return window;
+                Player player = GameMain.mainPlayer;
+                if (player == null || player.navigation == null || star == null) return;
+                int astroId = star.astroId;
+                if (astroId <= 0) return;
+                player.navigation.indicatorAstroId = player.navigation.indicatorAstroId == astroId ? 0 : astroId;
             }
-            catch
+            catch (Exception e)
             {
-                return null;
+                Plugin.LogError("toggle navigation failed", e);
             }
+        }
+
+        internal static double DistanceLy(StarData from, StarData to)
+        {
+            if (from == null || to == null || from == to) return 0.0;
+            double dx = to.uPosition.x - from.uPosition.x;
+            double dy = to.uPosition.y - from.uPosition.y;
+            double dz = to.uPosition.z - from.uPosition.z;
+            double meters = Math.Sqrt(dx * dx + dy * dy + dz * dz);
+            // DSP 1 ly = 2400000 * 10 = 2.4e7 m（参考原版 StarData.uPosition，60 AU/ly * 40000 m/AU）
+            return meters / 2400000.0;
+        }
+
+        internal static string StarDisplayName(StarData star, int maxLen = 14)
+        {
+            if (star == null) return "?";
+            string name = star.displayName;
+            if (string.IsNullOrEmpty(name)) name = star.name;
+            if (string.IsNullOrEmpty(name)) return "#" + star.index;
+            return name.Length <= maxLen ? name : name.Substring(0, maxLen);
+        }
+
+        internal static string FormatCountdown(double seconds)
+        {
+            if (seconds < 0) seconds = 0;
+            int total = (int)Math.Ceiling(seconds);
+            int m = total / 60;
+            int s = total % 60;
+            return $"{m:00}:{s:00}";
+        }
+
+        internal static string FormatCount(long v)
+        {
+            if (Math.Abs(v) >= 1000000) return (v / 1000000.0).ToString("0.00") + "M";
+            if (Math.Abs(v) >= 10000) return (v / 1000.0).ToString("0.0") + "k";
+            return v.ToString("N0");
+        }
+
+        internal static void SetText(Text target, string value)
+        {
+            if (target != null && !string.Equals(target.text, value, StringComparison.Ordinal))
+            {
+                target.text = value;
+            }
+        }
+
+        internal static long Mix(long h, long v)
+        {
+            unchecked
+            {
+                h ^= v + unchecked((long)0x9e3779b97f4a7c15UL) + (h << 6) + (h >> 2);
+                return h;
+            }
+        }
+
+        internal static StarData ResolvePinnedOrLocalStar()
+        {
+            var galaxy = GameMain.galaxy;
+            if (galaxy != null && galaxy.stars != null &&
+                ExchangeState.PrefPinnedGalaxySeed == galaxy.seed &&
+                ExchangeState.PrefPinnedStarIndex >= 0 &&
+                ExchangeState.PrefPinnedStarIndex < galaxy.starCount)
+            {
+                var candidate = galaxy.stars[ExchangeState.PrefPinnedStarIndex];
+                if (candidate != null && candidate.seed == ExchangeState.PrefPinnedStarSeed)
+                {
+                    return candidate;
+                }
+            }
+            return GameMain.localStar;
         }
     }
 }

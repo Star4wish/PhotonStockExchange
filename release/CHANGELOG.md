@@ -1,5 +1,34 @@
 # Changelog / 更新日志
 
+## 0.3.0
+
+中文：
+- **DSPCore 0.3.0 全面迁移与 P0/P1/P2 缺陷清零**：
+  - 独占拦截 `FractionatorComponent.InternalUpdate`（`HarmonyPriority.High`），彻底消除下游 `item = 0` 幽灵货物与待机动画定格问题（S-C1），并实现与 `DSPQualitySystem` 隔离；
+  - 移除主线程 `TickAll()` 与 `GameTick` 双重结算及无锁并发改写，加锁 `entityMutexs`（S-C2），并排除主菜单演示与暂停状态；
+  - 全部业务逻辑与补丁改读运行时解析的 `RuntimeCoinId` / `RuntimeExchangeId` / `RuntimeRecipeId`，完全兼容其它 MOD 占用首选号段触发的重映射（S-C3）；
+  - 改用 `Mod.BindBuildingWindow` + `CanvasGroup` 对称隐藏/恢复原版 `UIFractionatorWindow`，彻底修复与原版分馏塔直接互切时的隐形问题（S-H1）；
+  - 移除手写 `HandleEscape()`，交由 DSPCore 统一 E/Esc 优先级栈；签名补入 `galaxy.seed`/`star.seed`/语言修订号，读档/新档全量复位（S-H2）；
+  - `OutputToBelt` 校验 `isOutput0`；区分黑雾摧毁（`KillEntityFinally`）与拆除退款，防止跨星瞬移退包；`RefundPending` 与点槽取回严格按背包实际返回值扣减，绝不删物；按比例保留/换算增产点数（S-H3）；
+  - 修正视口钳位、动态光子汇率文案、不可读纹理 `RenderTexture` 回退与配方金色图标同步及纹理释放（S-H4）；
+  - 修正 `CreateRecipe` 建造时间单位为 **3.0 秒**（180 tick），统一版本为 `0.3.0`、模型号 `1089`、`website_url` 与 K 线数组复用（S-M1）。
+- **经济数值与自动化深度**：
+  - 买入方向改为对称千分位累计，杜绝小额阶梯暴税；
+  - `PhotonCoinCost` 默认调整为 `10`（硬核=20 / 平衡=10 / 爽玩=1）；
+  - 新增可选「星系供需滑点」（每期衰减 30%）与「戴森球光子折扣」（最高减免 30%）；
+  - 接入 `ExchangeComponent`（`RegisterComponentForItem`）：限价单开关/阈值 + 1–4 叠集装输出；
+  - 接入 `RegisterBlueprint` 原生蓝图参数与 `Shift+C/V` 复制粘贴；
+  - 接入原版 `P` 键生产统计、`Mod.Save.Register` 盈亏账本、`Mod.GlobalData` 跨档偏好与 `RegisterProductionProvider`。
+- **DSPCore 0.3.0 标准 UI 重制**：
+  - 新增 `ExchangeInspectorWindow (520×410)`：输入/产出 `Ui.ItemSlot`（左键点击安全取回缓冲）、`Ui.ProgressBar` 千分位进度条、限价单与集装控件；
+  - 新增 `StockTerminalWindow (UiDualNavWindow 1102×787)`：取代旧版互斥双窗，集成全星系分页行情 + 36 期蜡烛 K 线联动、套利排行、已部署交易所 `Ui.CardBrowser`、告警列表、本局盈亏账本与规则设置页；
+  - 新增 `MiniTickerOverlay (320×88)` 常驻迷你盯盘浮条，并登记 DSPCore 共享 `MOD` 悬浮球入口（`Mod.AddHudEntry`）。
+
+English:
+- Full DSPCore 0.3.0 migration, P0/P1/P2 bug fixes (`InternalUpdate` exclusive prefix, single-source thread-safe ticking, runtime proto ID resolution, `BindBuildingWindow` with `CanvasGroup` hide/restore, safe partial refunds & Dark Fog kill isolation, proliferator `inc` conservation, `3.0s` recipe build time, viewport clamping, and gold icon fallback).
+- Economic & automation upgrades: symmetric milli-coin buy settlement, default `PhotonCoinCost = 10`, optional market impact (30% decay/epoch) and Dyson photon discount (up to 30%), `ExchangeComponent` limit orders & 1–4x stacked output, native blueprint copy/paste, vanilla `P` stats, persistent ledger, and global UI preferences.
+- Standard DSPCore 0.3.0 UI overhaul: `ExchangeInspectorWindow` (520×410), `StockTerminalWindow` (`UiDualNavWindow`, 1102×787), `MiniTickerOverlay` (320×88), and shared `MOD` HUD ball entries.
+
 ## 0.2.0
 
 中文：

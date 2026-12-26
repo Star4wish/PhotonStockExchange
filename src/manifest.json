@@ -1,11 +1,11 @@
 {
   "name": "PhotonStockExchange",
-  "description": "DSPCore 0.2.0 native refactor of the belt-fed energy-coin exchange: trade solar sails and energy coins at per-system prices, or exchange coins for critical photons.",
-  "version_number": "0.2.0",
+  "description": "DSPCore 0.3.0 native refactor of the belt-fed energy-coin exchange: trade solar sails and energy coins at per-system prices, or exchange coins for critical photons.",
+  "version_number": "0.3.0",
   "dependencies": [
     "xiaoye97-BepInEx-5.4.17",
-    "DSPModding-DSPCore-0.2.0"
+    "DSPModding-DSPCore-0.3.0"
   ],
-  "website_url": "",
+  "website_url": "https://github.com/Star4wish/PhotonStockExchange",
   "FullName": "PhotonStockExchange"
 }

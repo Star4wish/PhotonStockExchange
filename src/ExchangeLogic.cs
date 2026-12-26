@@ -1,4 +1,5 @@
 using System;
+using DSPCore;
 using UnityEngine;
 
 namespace StockExchange
@@ -12,33 +13,34 @@ namespace StockExchange
         /// <summary>买入能量币：侧边进太阳帆，中间出能量币。</summary>
         BuySails = 1,
 
-        /// <summary>买入光子：侧边进能量币，中间出临界光子（1 币 : 1 光子）。</summary>
+        /// <summary>兑换临界光子：侧边进能量币，中间出临界光子。</summary>
         BuyPhotons = 2,
     }
 
     /// <summary>
-    /// 交易所运行时逻辑：每帧（由 DSPCore Lifecycle.OnUpdate → UiRuntime.UpdateRuntime 驱动，按 gameTick 去重）结算所有“交易所”类型分馏塔。
-    /// 原版分馏逻辑已被 PrefabDesc.frac*Max = 0 关闭，这里直接操作传送带。
-    /// 状态全部存放在 FractionatorComponent 自带且会被存档保存的字段里：
-    ///   fluidInputCount  = 待兑换的输入缓冲（买入帆时是太阳帆；卖出/买光子时是能量币）
-    ///   productOutputCount = 待输出的产物缓冲（买入帆时是能量币；卖出时是太阳帆；买光子时是光子）
-    ///   progress         = 卖出时“已攒下但还不够 1 张太阳帆”的千分位（0~999）
-    ///   incUsed          = 模式 + 1（0 表示旧存档/未初始化，按买入帆处理）
+    /// 交易所运行时逻辑（v0.3.0）：
+    /// 全部模拟结算已收口至 Harmony Prefix 拦截的 <see cref="FractionatorComponent.InternalUpdate"/>，
+    /// 与原版多线程 `_fractionator_parallel` 及 `P` 键生产统计完全对齐，并彻底跳过原版与 DSPQualitySystem 的分馏逻辑。
+    ///
+    /// FractionatorComponent 持久化字段映射：
+    ///   seed               = 模式 + 1（0 表示旧存档/未初始化，默认 BuySails）
+    ///   fluidInputCount    = 输入缓冲数量
+    ///   fluidInputInc      = 输入缓冲增产点数（总量，按原版 split_inc 比例守恒）
+    ///   productOutputCount = 产出缓冲数量
+    ///   fluidOutputInc     = 产出缓冲增产点数（总量，原版 fluidOutputMax=0 时闲置）
+    ///   progress           = 千分位累计进度（卖出为毫帆 0..999+，买入为毫币 0..999+）
+    ///   fluidOutputCount   = 仅保留兼容极早期 v0.1.0 存档，退款时清空
     /// </summary>
     internal static class ExchangeLogic
     {
-        private const int MaxPendingInput = 20000;
-        private const int MaxOutputBuffer = 200;
+        internal const int MaxPendingInput = 20000;
+        internal const int MaxOutputBuffer = 200;
         private const int MaxConvertPerTick = 4;
 
-        /// <summary>已执行的交易 tick 数（开发排查用）。</summary>
-        internal static long TicksSeen;
+        /// <summary>在 KillEntityFinally 期间抑制跨星瞬移退包（黑雾摧毁）。</summary>
+        [ThreadStatic]
+        internal static bool SuppressKillRefund;
 
-        private static long lastTickedGameTick = long.MinValue;
-
-        // ===== 模式相关的小工具 =====
-        // 注意：FractionatorComponent.incUsed 是 bool（原版“是否用过增产剂”标记），不能存模式；
-        // 这里改用 seed（int，会被存档保存；原版分馏逻辑已被我们的 max=0 关闭，seed 不会被使用）。
         internal static int GetMode(in FractionatorComponent frac)
         {
             int v = (int)frac.seed - 1;
@@ -49,16 +51,16 @@ namespace StockExchange
             return v;
         }
 
-        private static int ModeInputItem(int mode)
+        internal static int ModeInputItem(int mode)
         {
-            return mode == (int)TradeMode.BuySails ? Plugin.ItemSunSail : Plugin.ItemCoin;
+            return mode == (int)TradeMode.BuySails ? Plugin.ItemSunSail : Plugin.RuntimeCoinId;
         }
 
-        private static int ModeOutputItem(int mode)
+        internal static int ModeOutputItem(int mode)
         {
             if (mode == (int)TradeMode.BuySails)
             {
-                return Plugin.ItemCoin;
+                return Plugin.RuntimeCoinId;
             }
             if (mode == (int)TradeMode.SellSails)
             {
@@ -75,15 +77,14 @@ namespace StockExchange
             }
             if (mode == (int)TradeMode.BuyPhotons)
             {
-                return L10N.T("兑换光子（币 → 光子）", "Buy photons (coins -> photons)");
+                return L10N.T("兑换临界光子（币 → 光子）", "Buy photons (coins -> photons)");
             }
             return L10N.T("买入能量币（太阳帆 → 币）", "Buy coins (sails -> coins)");
         }
 
-        // ===== 对外查询（UI 用） =====
         internal static bool TryGetExchange(FactorySystem fs, int fracId, out FractionatorComponent frac)
         {
-            frac = default(FractionatorComponent);
+            frac = default;
             if (fs == null || fs.factory == null || fs.fractionatorPool == null)
             {
                 return false;
@@ -98,7 +99,7 @@ namespace StockExchange
                 return false;
             }
             var entityPool = fs.factory.entityPool;
-            if (f.entityId >= entityPool.Length || entityPool[f.entityId].protoId != Plugin.ItemExchange)
+            if (entityPool == null || f.entityId >= entityPool.Length || entityPool[f.entityId].protoId != Plugin.RuntimeExchangeId)
             {
                 return false;
             }
@@ -106,180 +107,246 @@ namespace StockExchange
             return true;
         }
 
-        /// <summary>在游戏界面上切换某座交易所的模式；切换时把缓冲里的物品退还给玩家。</summary>
-        internal static void SetMode(FactorySystem fs, int fracId, TradeMode mode, Player player)
+        internal static ExchangeComponent GetOrNullComponent(PlanetFactory factory, int entityId)
+        {
+            if (Plugin.Mod == null || factory == null || entityId <= 0)
+            {
+                return null;
+            }
+            if (factory.TryGetComponent<ExchangeComponent>(entityId, out var comp))
+            {
+                return comp;
+            }
+            return null;
+        }
+
+        internal static bool IsLimitSatisfied(ExchangeComponent comp, int mode, double price, double tax)
+        {
+            if (comp == null || !comp.LimitEnabled)
+            {
+                return true;
+            }
+            double limit = comp.LimitPriceMilli / 1000.0;
+            if (mode == (int)TradeMode.SellSails)
+            {
+                double yieldSails = price * (1.0 - tax);
+                return yieldSails + 1e-6 >= limit;
+            }
+            if (mode == (int)TradeMode.BuySails)
+            {
+                double costSails = price * (1.0 + tax);
+                return costSails - 1e-6 <= limit;
+            }
+            return true;
+        }
+
+        internal static int ResolveOutputStackSize(ExchangeComponent comp)
+        {
+            int mode = comp != null ? ExchangeComponent.NormalizeStackMode(comp.OutputStackMode) : 0;
+            if (mode == 1 || mode == 2 || mode == 4)
+            {
+                return mode;
+            }
+            var history = GameMain.history;
+            int piler = history != null ? history.stationPilerLevel : 1;
+            if (piler <= 1) return 1;
+            if (piler == 2) return 2;
+            return 4;
+        }
+
+        /// <summary>切换交易所模式；加锁并按玩家背包实际剩余空间安全退款。</summary>
+        internal static bool SetMode(FactorySystem fs, int fracId, TradeMode mode, Player player)
         {
             if (!TryGetExchange(fs, fracId, out var current))
             {
-                return;
+                return false;
             }
-            if (GetMode(in current) == (int)mode)
+            int eid = current.entityId;
+            if (fs.factory.entityMutexs == null || eid <= 0 || eid >= fs.factory.entityMutexs.Length)
             {
-                return;
+                return false;
             }
-            ref FractionatorComponent frac = ref fs.fractionatorPool[fracId];
-            RefundPending(ref frac, player);
-            frac.seed = (uint)((int)mode + 1);
-            Plugin.LogInfo($"[exchange] mode -> {mode} (frac {fracId})");
-        }
-
-        /// <summary>
-        /// 每帧驱动入口（由 UiRuntime.UpdateRuntime 调用）。
-        /// 同一 gameTick 内只结算一次，避免与 Harmony 补丁重复。
-        /// </summary>
-        internal static void TickAll()
-        {
-            if (!Plugin.Registered)
+            lock (fs.factory.entityMutexs[eid])
             {
-                return;
-            }
-            var data = GameMain.data;
-            if (data == null || data.factories == null)
-            {
-                return;
-            }
-            long gt = GameMain.gameTick;
-            if (gt == lastTickedGameTick)
-            {
-                return;
-            }
-            lastTickedGameTick = gt;
-
-            int count = data.factoryCount;
-            if (count > data.factories.Length)
-            {
-                count = data.factories.Length;
-            }
-            for (int i = 0; i < count; i++)
-            {
-                var factory = data.factories[i];
-                if (factory == null || factory.factorySystem == null)
+                if (!TryGetExchange(fs, fracId, out _))
                 {
-                    continue;
+                    return false;
                 }
-                try
+                ref FractionatorComponent frac = ref fs.fractionatorPool[fracId];
+                if (GetMode(in frac) == (int)mode)
                 {
-                    TickFactory(factory.factorySystem);
+                    return true;
                 }
-                catch (Exception e)
+                int remaining = RefundPending(ref frac, player, clearRemaining: false);
+                if (remaining > 0)
                 {
-                    Plugin.LogError("TickAll factory failed", e);
+                    // 背包满未能全部退回时拒绝切换模式，杜绝物品混料或丢失
+                    Plugin.LogInfo($"[exchange] mode switch blocked: {remaining} buffered items did not fit in inventory");
+                    return false;
                 }
+                frac.seed = (uint)((int)mode + 1);
+                frac.progress = 0;
+                Plugin.LogInfo($"[exchange] mode -> {mode} (frac {fracId})");
+                return true;
             }
         }
 
-        internal static void TickFactory(FactorySystem fs)
+        /// <summary>蓝图 / Shift+C/V 粘贴配置到已有实体。</summary>
+        internal static void ApplyBlueprintConfig(PlanetFactory factory, int entityId, int[] data)
         {
-            if (!Plugin.Registered || fs == null)
+            if (factory == null || factory.entityPool == null || entityId <= 0 || entityId >= factory.entityPool.Length)
             {
                 return;
             }
-            TicksSeen++;
-            if (GameMain.data == null || GameMain.history == null)
+            if (!ExchangeComponent.IsValidBlueprintData(data))
             {
                 return;
             }
-
-            EnsureRecipeUnlocked();
-
-            var factory = fs.factory;
-            if (factory == null)
+            ref EntityData ent = ref factory.entityPool[entityId];
+            if (ent.protoId != Plugin.RuntimeExchangeId)
             {
                 return;
             }
-            var traffic = factory.cargoTraffic;
-            if (traffic == null)
+            var comp = GetOrNullComponent(factory, entityId);
+            if (comp != null)
             {
-                return;
+                comp.LimitEnabled = data[1] != 0;
+                comp.LimitPriceMilli = ExchangeComponent.ClampLimit(data[2]);
+                comp.OutputStackMode = ExchangeComponent.NormalizeStackMode(data[3]);
             }
-            var fracPool = fs.fractionatorPool;
-            if (fracPool == null)
+            var fs = factory.factorySystem;
+            int fracId = ent.fractionatorId;
+            if (fs != null && fracId > 0 && fs.fractionatorPool != null && fracId < fs.fractionatorPool.Length)
             {
-                return;
-            }
-
-            int cursor = fs.fractionatorCursor;
-            if (cursor > fracPool.Length)
-            {
-                cursor = fracPool.Length;
-            }
-            var entityPool = factory.entityPool;
-
-            for (int i = 1; i < cursor; i++)
-            {
-                ref FractionatorComponent frac = ref fracPool[i];
-                if (frac.id != i)
+                if (factory.entityMutexs != null && entityId < factory.entityMutexs.Length)
                 {
-                    continue;
+                    lock (factory.entityMutexs[entityId])
+                    {
+                        ref FractionatorComponent frac = ref fs.fractionatorPool[fracId];
+                        if (frac.id == fracId && GetMode(in frac) != data[0])
+                        {
+                            // 若仓内为空直接切模式；若已有物品则尝试安全退包后再切
+                            bool empty = frac.fluidInputCount <= 0 && frac.productOutputCount <= 0 && frac.fluidOutputCount <= 0;
+                            if (empty || RefundPending(ref frac, GameMain.mainPlayer, clearRemaining: false) == 0)
+                            {
+                                frac.seed = (uint)(data[0] + 1);
+                                frac.progress = 0;
+                            }
+                        }
+                    }
                 }
-                int eid = frac.entityId;
-                if (eid <= 0 || eid >= entityPool.Length)
+            }
+        }
+
+        /// <summary>手动点击槽位取回缓冲（input=true 取输入槽，false 取产出槽）。绝不删物。</summary>
+        internal static int RefundSlot(FactorySystem fs, int fracId, bool isInputSlot, Player player)
+        {
+            if (player == null || !TryGetExchange(fs, fracId, out var current))
+            {
+                return 0;
+            }
+            int eid = current.entityId;
+            if (fs.factory.entityMutexs == null || eid <= 0 || eid >= fs.factory.entityMutexs.Length)
+            {
+                return 0;
+            }
+            lock (fs.factory.entityMutexs[eid])
+            {
+                if (!TryGetExchange(fs, fracId, out _))
                 {
-                    continue;
+                    return 0;
                 }
-                if (entityPool[eid].protoId != Plugin.ItemExchange)
+                ref FractionatorComponent frac = ref fs.fractionatorPool[fracId];
+                int mode = GetMode(in frac);
+                if (isInputSlot)
                 {
-                    continue;
+                    int itemId = ModeInputItem(mode);
+                    int taken = TryRefundItem(player, itemId, ref frac.fluidInputCount, ref frac.fluidInputInc);
+                    return taken;
                 }
-                try
+                else
                 {
-                    Process(ref frac, fs, traffic);
-                }
-                catch (Exception e)
-                {
-                    Plugin.LogError("trade tick failed (fracId=" + i + ")", e);
+                    int itemId = ModeOutputItem(mode);
+                    int taken = TryRefundItem(player, itemId, ref frac.productOutputCount, ref frac.fluidOutputInc);
+                    return taken;
                 }
             }
         }
 
         /// <summary>
-        /// 通关科技 1508 解锁时，把交易所配方补进历史（存档里的 recipeUnlocked 不会自动包含新配方）。
+        /// 通关科技解锁时把交易所配方补进历史（仅在 OnAfterLoad / OnNewGame / UnlockTech 调用）。
         /// </summary>
         internal static void EnsureRecipeUnlocked()
         {
+            if (!Plugin.Registered || DSPGame.IsMenuDemo)
+            {
+                return;
+            }
             var history = GameMain.history;
             if (history == null)
             {
                 return;
             }
-            int techId = Plugin.UnlockTechId.Value;
+            int recipeId = Plugin.RuntimeRecipeId;
+            int techId = Plugin.UnlockTechId != null ? Plugin.UnlockTechId.Value : 0;
             if (techId <= 0)
             {
-                if (!history.RecipeUnlocked(Plugin.RecipeExchange))
+                if (!history.RecipeUnlocked(recipeId))
                 {
-                    history.UnlockRecipe(Plugin.RecipeExchange);
+                    history.UnlockRecipe(recipeId);
                 }
                 return;
             }
-            if (!history.RecipeUnlocked(Plugin.RecipeExchange) && history.TechUnlocked(techId))
+            if (!history.RecipeUnlocked(recipeId) && history.TechUnlocked(techId))
             {
-                history.UnlockRecipe(Plugin.RecipeExchange);
+                history.UnlockRecipe(recipeId);
             }
         }
 
-        private static void Process(ref FractionatorComponent frac, FactorySystem fs, CargoTraffic traffic)
+        /// <summary>
+        /// 由 FractionatorComponent.InternalUpdate Harmony Prefix 调用（S-C1 核心收口）。
+        /// 返回 1u 表示工作中，0u 表示待机。
+        /// </summary>
+        internal static uint ProcessInternalUpdate(
+            ref FractionatorComponent frac,
+            PlanetFactory factory,
+            float power,
+            int[] productRegister,
+            int[] consumeRegister)
         {
-            // 抑制原版分馏逻辑（每帧兜底一次，防止旧存档/旧建筑残留容量）
+            if (!Plugin.Registered || DSPGame.IsMenuDemo || factory == null)
+            {
+                frac.isWorking = false;
+                return 0u;
+            }
+
+            // 彻底抑制原版分馏字段
             frac.fluidInputMax = 0;
             frac.productOutputMax = 0;
             frac.fluidOutputMax = 0;
+            frac.fluidId = 0;
+            frac.productId = 0;
+            frac.fractionSuccess = false;
 
-            var star = fs.planet != null ? fs.planet.star : null;
-            if (star == null)
+            var traffic = factory.cargoTraffic;
+            var star = factory.planet != null ? factory.planet.star : null;
+            if (traffic == null || star == null)
             {
-                return;
+                frac.isWorking = false;
+                return 0u;
             }
+
             int mode = GetMode(in frac);
-            // 旧存档/新建筑：把模式写回存档字段，保证下次读档一致
             if (frac.seed != (uint)(mode + 1))
             {
                 frac.seed = (uint)(mode + 1);
             }
 
-            double price = PriceService.GetPrice(star);
+            long epoch = PriceService.GetEpoch();
+            double price = PriceService.GetPriceAt(star, epoch);
             double tax = Mathf.Clamp((float)Plugin.TaxRate.Value, 0f, 0.5f);
 
-            // 两侧收料：只收当前模式需要的物品，避免混料
+            // 1) 两侧进料（只收当前模式需要的物品，保留增产点数）
             int inputItem = ModeInputItem(mode);
             if (!frac.isOutput1 && frac.belt1 > 0)
             {
@@ -290,40 +357,44 @@ namespace StockExchange
                 IntakeFromBelt(ref frac, traffic, frac.belt2, inputItem);
             }
 
-            // 供电判定：与原版建筑一致，没电不结算（缓冲保留）
-            float power = GetPowerRatio(fs, in frac);
             bool powered = Plugin.RequirePower == null || !Plugin.RequirePower.Value || power > 0.1f;
+            var comp = GetOrNullComponent(factory, frac.entityId);
+            bool limitOk = IsLimitSatisfied(comp, mode, price, tax);
+            bool didWork = false;
 
-            // 结算
             if (powered)
             {
-                if (mode == (int)TradeMode.BuySails)
+                if (limitOk)
                 {
-                    ConvertBuySails(ref frac, price, tax);
-                }
-                else if (mode == (int)TradeMode.SellSails)
-                {
-                    ConvertSellSails(ref frac, price, tax);
-                }
-                else
-                {
-                    ConvertBuyPhotons(ref frac);
+                    if (mode == (int)TradeMode.BuySails)
+                    {
+                        didWork |= ConvertBuySails(ref frac, star, epoch, price, tax, productRegister, consumeRegister);
+                    }
+                    else if (mode == (int)TradeMode.SellSails)
+                    {
+                        didWork |= ConvertSellSails(ref frac, star, epoch, price, tax, productRegister, consumeRegister);
+                    }
+                    else
+                    {
+                        didWork |= ConvertBuyPhotons(ref frac, star, productRegister, consumeRegister);
+                    }
                 }
 
-                // 中间出料
-                OutputToBelt(ref frac, traffic, ModeOutputItem(mode));
+                // 2) 中间口出料（即使限价等待，仍继续排空已有产出缓冲）
+                int stackSize = ResolveOutputStackSize(comp);
+                OutputToBelt(ref frac, traffic, ModeOutputItem(mode), stackSize);
             }
 
-            frac.isWorking = powered && (frac.fluidInputCount > 0 || frac.productOutputCount > 0 ||
-                             frac.fluidInputInc > 0 || frac.fluidOutputCount > 0 || frac.progress > 0);
+            bool working = powered && (didWork || (limitOk && frac.fluidInputCount > 0) || frac.productOutputCount > 0);
+            frac.isWorking = working;
+            return working ? 1u : 0u;
         }
 
-        /// <summary>取该建筑所在电网的供电比例（0..1，无电网为 0）。</summary>
         internal static float GetPowerRatio(FactorySystem fs, in FractionatorComponent frac)
         {
             try
             {
-                var pf = fs.factory;
+                var pf = fs != null ? fs.factory : null;
                 var ps = pf != null ? pf.powerSystem : null;
                 if (ps == null || frac.pcId <= 0 || frac.pcId >= ps.consumerPool.Length)
                 {
@@ -343,7 +414,6 @@ namespace StockExchange
             }
         }
 
-        /// <summary>从侧边传送带尾部取指定物品，放入输入缓冲。</summary>
         private static void IntakeFromBelt(ref FractionatorComponent frac, CargoTraffic traffic, int beltId, int itemId)
         {
             if (frac.fluidInputCount >= MaxPendingInput)
@@ -359,128 +429,319 @@ namespace StockExchange
             if (picked > 0 && stack > 0)
             {
                 frac.fluidInputCount += stack;
+                frac.fluidInputInc += inc;
                 frac.fluidInputCargoCount = stack;
-                Plugin.LogInfo($"in : +{stack} #{itemId} (pending {frac.fluidInputCount})");
             }
         }
 
-        /// <summary>买入方向（太阳帆 -> 能量币）：每 ceil(price*(1+tax)) 张帆换 1 枚币。</summary>
-        private static void ConvertBuySails(ref FractionatorComponent frac, double price, double tax)
+        /// <summary>
+        /// 买入方向（太阳帆 → 能量币）：对称千分位累计，杜绝小额 Math.Ceiling 100% 暴税。
+        /// 每消耗 1 张太阳帆，累计 floor(1000 / (price * (1 + tax))) 毫币，满 1000 产出 1 枚币。
+        /// </summary>
+        private static bool ConvertBuySails(
+            ref FractionatorComponent frac,
+            StarData star,
+            long epoch,
+            double price,
+            double tax,
+            int[] productRegister,
+            int[] consumeRegister)
         {
-            int need = Math.Max(1, (int)Math.Ceiling(price * (1.0 + tax)));
-            int guard = 0;
-            while (frac.fluidInputCount >= need && frac.productOutputCount < MaxOutputBuffer && guard++ < MaxConvertPerTick)
+            double costPerCoin = Math.Max(0.05, price * (1.0 + tax));
+            int addMilli = (int)Math.Floor(1000.0 / costPerCoin);
+            if (addMilli <= 0)
             {
-                frac.fluidInputCount -= need;
-                frac.productOutputCount++;
-                Plugin.LogInfo($"buy: -{need} sail -> +1 coin (out buffer {frac.productOutputCount})");
+                addMilli = 1;
             }
+
+            bool worked = false;
+            int consumed = 0;
+            int guard = 0;
+            while (frac.fluidInputCount > 0 && frac.productOutputCount < MaxOutputBuffer && frac.progress < 100000 && guard++ < MaxConvertPerTick)
+            {
+                int incPart = SplitInc(ref frac.fluidInputCount, ref frac.fluidInputInc, 1);
+                frac.progress += addMilli;
+                frac.fluidOutputInc += incPart;
+                consumed++;
+                worked = true;
+            }
+
+            int produced = 0;
+            while (frac.progress >= 1000 && frac.productOutputCount < MaxOutputBuffer)
+            {
+                frac.progress -= 1000;
+                frac.productOutputCount++;
+                frac.productOutputTotal++;
+                produced++;
+            }
+
+            if (consumed > 0)
+            {
+                RegisterStat(consumeRegister, Plugin.ItemSunSail, consumed);
+            }
+            if (produced > 0)
+            {
+                RegisterStat(productRegister, Plugin.RuntimeCoinId, produced);
+                double gross = produced * price;
+                double taxSails = gross * tax;
+                ExchangeState.RecordBuyCoins(star.index, epoch, produced, gross + taxSails, taxSails);
+            }
+            return worked;
         }
 
-        /// <summary>卖出方向（能量币 -> 太阳帆）：每枚币按 price*(1-tax) 累积千分位，攒够 1 张帆。</summary>
-        private static void ConvertSellSails(ref FractionatorComponent frac, double price, double tax)
+        /// <summary>
+        /// 卖出方向（能量币 → 太阳帆）：每消耗 1 枚币累计 floor(price * (1 - tax) * 1000) 毫帆，满 1000 产出 1 张帆。
+        /// </summary>
+        private static bool ConvertSellSails(
+            ref FractionatorComponent frac,
+            StarData star,
+            long epoch,
+            double price,
+            double tax,
+            int[] productRegister,
+            int[] consumeRegister)
         {
-            double sailsPerCoin = price * (1.0 - tax);
+            double sailsPerCoin = Math.Max(0.0, price * (1.0 - tax));
             int addMilli = (int)Math.Floor(sailsPerCoin * 1000.0);
             if (addMilli <= 0 && sailsPerCoin > 0.0)
             {
                 addMilli = 1;
             }
+
+            bool worked = false;
+            int consumed = 0;
             int guard = 0;
-            while (frac.fluidInputCount > 0 && frac.progress < 100000 && guard++ < MaxConvertPerTick)
+            while (frac.fluidInputCount > 0 && frac.productOutputCount < MaxOutputBuffer && frac.progress < 100000 && guard++ < MaxConvertPerTick)
             {
-                frac.fluidInputCount--;
+                int incPart = SplitInc(ref frac.fluidInputCount, ref frac.fluidInputInc, 1);
                 frac.progress += addMilli;
+                frac.fluidOutputInc += incPart;
+                consumed++;
+                worked = true;
             }
+
+            int produced = 0;
             while (frac.progress >= 1000 && frac.productOutputCount < MaxOutputBuffer)
             {
                 frac.progress -= 1000;
                 frac.productOutputCount++;
-                Plugin.LogInfo($"sell: +1 sail (out buffer {frac.productOutputCount}, milli left {frac.progress})");
+                frac.productOutputTotal++;
+                produced++;
             }
+
+            if (consumed > 0)
+            {
+                RegisterStat(consumeRegister, Plugin.RuntimeCoinId, consumed);
+                double gross = consumed * price;
+                double taxSails = gross * tax;
+                ExchangeState.RecordSellCoins(star.index, epoch, consumed, gross - taxSails, taxSails);
+            }
+            if (produced > 0)
+            {
+                RegisterStat(productRegister, Plugin.ItemSunSail, produced);
+            }
+            return worked;
         }
 
-        /// <summary>买入光子（能量币 -> 临界光子）：默认 1 币 : 1 光子，不收印花税。</summary>
-        private static void ConvertBuyPhotons(ref FractionatorComponent frac)
+        /// <summary>兑换临界光子（能量币 → 光子）：读取 PhotonCoinCost 并支持本星系戴森球折扣。</summary>
+        private static bool ConvertBuyPhotons(
+            ref FractionatorComponent frac,
+            StarData star,
+            int[] productRegister,
+            int[] consumeRegister)
         {
-            int cost = Math.Max(1, Plugin.PhotonCoinCost.Value);
+            int baseCost = Math.Max(1, Plugin.PhotonCoinCost != null ? Plugin.PhotonCoinCost.Value : 10);
+            int cost = PriceService.GetEffectivePhotonCost(star, out int discountCoins);
+            bool worked = false;
+            int produced = 0;
+            int consumed = 0;
             int guard = 0;
             while (frac.fluidInputCount >= cost && frac.productOutputCount < MaxOutputBuffer && guard++ < MaxConvertPerTick)
             {
-                frac.fluidInputCount -= cost;
+                int incPart = SplitInc(ref frac.fluidInputCount, ref frac.fluidInputInc, cost);
                 frac.productOutputCount++;
-                Plugin.LogInfo($"photon: -{cost} coin -> +1 photon (out buffer {frac.productOutputCount})");
+                frac.productOutputTotal++;
+                frac.fluidOutputInc += incPart;
+                consumed += cost;
+                produced++;
+                worked = true;
             }
+            if (consumed > 0)
+            {
+                RegisterStat(consumeRegister, Plugin.RuntimeCoinId, consumed);
+            }
+            if (produced > 0)
+            {
+                RegisterStat(productRegister, Plugin.ItemCriticalPhoton, produced);
+                ExchangeState.RecordBuyPhotons(produced, consumed, Math.Max(0, baseCost - cost) * produced);
+            }
+            return worked;
         }
 
-        /// <summary>从中间口（belt0）输出产物，每 tick 最多 1 件。</summary>
-        private static void OutputToBelt(ref FractionatorComponent frac, CargoTraffic traffic, int outputItem)
+        /// <summary>中间口出料：必须检查 isOutput0，支持 1–4 叠集装输出与增产点数守恒。</summary>
+        private static void OutputToBelt(ref FractionatorComponent frac, CargoTraffic traffic, int outputItem, int maxStack)
         {
             int beltId = frac.belt0;
-            if (beltId <= 0)
+            if (!frac.isOutput0 || beltId <= 0 || frac.productOutputCount <= 0)
             {
                 return;
             }
-            if (frac.productOutputCount > 0 && traffic.TryInsertItemAtHead(beltId, outputItem, 1, 0))
+            int stack = Math.Min(maxStack, frac.productOutputCount);
+            if (stack <= 0)
             {
-                frac.productOutputCount--;
+                return;
+            }
+            // 先预览要拆出的增产点数，仅在成功插入传送带后再真实扣减，避免失败丢增产点数。
+            int outInc = PeekSplitInc(frac.productOutputCount, frac.fluidOutputInc, stack);
+            if (traffic.TryInsertItemAtHead(beltId, outputItem, (byte)stack, (byte)Math.Min(byte.MaxValue, outInc)))
+            {
+                frac.productOutputCount -= stack;
+                frac.fluidOutputInc = Math.Max(0, frac.fluidOutputInc - outInc);
             }
         }
 
-        /// <summary>拆除交易所 / 切换模式时返还缓冲中的物品。</summary>
-        internal static void RefundPending(ref FractionatorComponent frac, Player player)
+        private static int SplitInc(ref int count, ref int inc, int pick)
+        {
+            if (count <= 0 || pick <= 0)
+            {
+                return 0;
+            }
+            int taken = PeekSplitInc(count, inc, pick);
+            count -= pick;
+            if (count < 0) count = 0;
+            inc -= taken;
+            if (inc < 0) inc = 0;
+            return taken;
+        }
+
+        private static int PeekSplitInc(int totalCount, int totalInc, int pickCount)
+        {
+            if (totalCount <= 0 || totalInc <= 0 || pickCount <= 0)
+            {
+                return 0;
+            }
+            if (pickCount >= totalCount)
+            {
+                return totalInc;
+            }
+            int n = totalCount;
+            int m = totalInc;
+            int baseAvg = m / n;
+            int rem = m % n;
+            return baseAvg * pickCount + Math.Min(rem, pickCount);
+        }
+
+        private static void RegisterStat(int[] register, int itemId, int count)
+        {
+            if (register != null && itemId > 0 && itemId < register.Length && count > 0)
+            {
+                register[itemId] += count;
+            }
+        }
+
+        /// <summary>
+        /// 拆除或切换模式时返还缓冲。
+        /// 严格按 TryAddItemToPackage 实际返回值扣减；clearRemaining=true 仅用于拆除/黑雾摧毁兜底。
+        /// 返回未能退入背包的剩余件数。
+        /// </summary>
+        internal static int RefundPending(ref FractionatorComponent frac, Player player, bool clearRemaining = false)
         {
             int mode = GetMode(in frac);
-            int refundInput = frac.fluidInputCount;
-            int refundOutput = frac.productOutputCount;
-            int refundSailsFromProgress = mode == (int)TradeMode.SellSails ? frac.progress / 1000 : 0;
-            int refundOldCoin = frac.fluidInputInc;
-            int refundOldSail = frac.fluidOutputCount;
-            Plugin.LogInfo($"[refund] frac entity={frac.entityId} mode={mode} in={refundInput} out={refundOutput} prog={frac.progress} oldCoin={refundOldCoin} oldSail={refundOldSail} player={(player != null)}");
+            int remaining = 0;
+
             if (player != null)
             {
                 int inputItem = ModeInputItem(mode);
                 int outputItem = ModeOutputItem(mode);
-                if (refundInput > 0)
+
+                TryRefundItem(player, inputItem, ref frac.fluidInputCount, ref frac.fluidInputInc);
+                TryRefundItem(player, outputItem, ref frac.productOutputCount, ref frac.fluidOutputInc);
+
+                // 公平退还已攒满 1 整数单位的千分位进度
+                int progressUnits = frac.progress / 1000;
+                if (progressUnits > 0 && (mode == (int)TradeMode.SellSails || mode == (int)TradeMode.BuySails))
                 {
-                    player.TryAddItemToPackage(inputItem, refundInput, 0, true);
+                    int progItem = mode == (int)TradeMode.SellSails ? Plugin.ItemSunSail : Plugin.RuntimeCoinId;
+                    int added = player.TryAddItemToPackage(progItem, progressUnits, 0, false, 0, false);
+                    if (added > 0)
+                    {
+                        frac.progress -= added * 1000;
+                    }
                 }
-                if (refundOutput > 0)
+
+                // 兼容极早期旧版本遗留字段（fluidOutputCount 仅用于旧存档太阳帆）
+                if (frac.fluidOutputCount > 0)
                 {
-                    player.TryAddItemToPackage(outputItem, refundOutput, 0, true);
+                    int dummyInc = 0;
+                    TryRefundItem(player, Plugin.ItemSunSail, ref frac.fluidOutputCount, ref dummyInc);
                 }
-                if (refundSailsFromProgress > 0)
-                {
-                    player.TryAddItemToPackage(Plugin.ItemSunSail, refundSailsFromProgress, 0, true);
-                }
-                // 兼容旧版本缓冲字段
-                if (refundOldCoin > 0)
-                {
-                    player.TryAddItemToPackage(Plugin.ItemCoin, refundOldCoin, 0, true);
-                }
-                if (refundOldSail > 0)
-                {
-                    player.TryAddItemToPackage(Plugin.ItemSunSail, refundOldSail, 0, true);
-                }
+
+                remaining = frac.fluidInputCount + frac.productOutputCount + frac.fluidOutputCount + (frac.progress / 1000);
             }
-            frac.fluidInputCount = 0;
-            frac.fluidInputInc = 0;
-            frac.fluidOutputCount = 0;
-            frac.fluidOutputInc = 0;
-            frac.productOutputCount = 0;
-            frac.progress = 0;
+
+            if (clearRemaining)
+            {
+                frac.fluidInputCount = 0;
+                frac.fluidInputInc = 0;
+                frac.fluidOutputCount = 0;
+                frac.fluidOutputInc = 0;
+                frac.productOutputCount = 0;
+                frac.progress = 0;
+                return 0;
+            }
+            return remaining;
+        }
+
+        private static int TryRefundItem(Player player, int itemId, ref int count, ref int inc)
+        {
+            if (player == null || count <= 0 || itemId <= 0)
+            {
+                return 0;
+            }
+            int toSend = count;
+            int sendInc = Math.Max(0, inc);
+            int added = player.TryAddItemToPackage(itemId, toSend, sendInc, false, 0, false);
+            if (added <= 0)
+            {
+                return 0;
+            }
+            if (added >= count)
+            {
+                int ret = count;
+                count = 0;
+                inc = 0;
+                return ret;
+            }
+            // 按比例扣减剩余增产点数
+            int incTaken = PeekSplitInc(count, inc, added);
+            count -= added;
+            inc = Math.Max(0, inc - incTaken);
+            return added;
         }
     }
 
-    /// <summary>确定性价格：星系固有地区价差 × 每 5 分钟一跳的时间波动。</summary>
+    /// <summary>确定性星系价格 + 可选星系供需滑点 + 戴森球光子折扣。</summary>
     public static class PriceService
     {
         public static long GetEpoch()
         {
             double tps = GameMain.tickPerSec > 0.0 ? GameMain.tickPerSec : 60.0;
-            int minutes = Math.Max(1, Plugin.PricePeriodMinutes.Value);
+            int minutes = Math.Max(1, Plugin.PricePeriodMinutes != null ? Plugin.PricePeriodMinutes.Value : 10);
             long period = (long)(tps * 60.0 * minutes);
             return period <= 0 ? 0 : GameMain.gameTick / period;
+        }
+
+        public static double GetSecondsUntilNextEpoch()
+        {
+            double tps = GameMain.tickPerSec > 0.0 ? GameMain.tickPerSec : 60.0;
+            int minutes = Math.Max(1, Plugin.PricePeriodMinutes != null ? Plugin.PricePeriodMinutes.Value : 10);
+            long period = (long)(tps * 60.0 * minutes);
+            if (period <= 0)
+            {
+                return 0.0;
+            }
+            long rem = period - (GameMain.gameTick % period);
+            return rem / tps;
         }
 
         public static double GetPrice(StarData star)
@@ -490,47 +751,97 @@ namespace StockExchange
 
         public static double GetPriceAt(StarData star, long epoch)
         {
-            return GetPriceAtContinuous(star, epoch);
+            double p = GetBasePriceAtContinuous(star, epoch);
+            if (star != null)
+            {
+                double impact = ExchangeState.GetImpactOffset(star.index, GetEpoch());
+                p = ClampPrice(p * (1.0 + impact));
+            }
+            return p;
         }
 
         /// <summary>连续版本（用于 K 线在一个周期内采样开/高/低/收）。</summary>
         public static double GetPriceAtContinuous(StarData star, double epoch)
         {
-            if (star == null)
+            double p = GetBasePriceAtContinuous(star, epoch);
+            if (star != null && Math.Abs(epoch - GetEpoch()) <= 1.0)
             {
-                return Math.Max(0.1, Plugin.BasePrice.Value);
-            }
-            double basePrice = Plugin.BasePrice.Value;
-            double spread = Plugin.RegionSpread.Value;
-            double vol = Plugin.Volatility.Value;
-
-            // 地区价差（按星系种子与索引确定）
-            double regionUnit = Hash01(star.seed, star.index * 31 + 7);          // [0,1)
-            double region = 1.0 + spread * (regionUnit * 2.0 - 1.0);            // 1±spread
-
-            // 时间波动：两个不同频率的正弦叠加，每个刷新周期一跳
-            double phase = Hash01(star.seed * 17 + 3, star.index * 131 + 11) * Math.PI * 2.0;
-            double wave = 0.65 * Math.Sin(epoch * 0.90 + phase) +
-                          0.35 * Math.Sin(epoch * 0.37 + phase * 2.1);
-
-            double p = basePrice * region * (1.0 + vol * wave);
-            if (p < 0.2)
-            {
-                p = 0.2;
-            }
-            else if (p > 5.0)
-            {
-                p = 5.0;
+                double impact = ExchangeState.GetImpactOffset(star.index, GetEpoch());
+                p = ClampPrice(p * (1.0 + impact));
             }
             return p;
         }
 
-        /// <summary>税后报价：买入（帆->币）需要多少帆；卖出（币->帆）得到多少帆。</summary>
-        public static void GetQuotes(double price, out int sailsPerCoin, out double sailsPerCoinSold)
+        private static double GetBasePriceAtContinuous(StarData star, double epoch)
         {
-            double tax = Math.Max(0.0, Math.Min(0.5, Plugin.TaxRate.Value));
-            sailsPerCoin = Math.Max(1, (int)Math.Ceiling(price * (1.0 + tax)));
-            sailsPerCoinSold = Math.Max(0.0, price * (1.0 - tax));
+            if (star == null)
+            {
+                return Math.Max(0.2, Plugin.BasePrice != null ? Plugin.BasePrice.Value : 1.0);
+            }
+            double basePrice = Plugin.BasePrice != null ? Plugin.BasePrice.Value : 1.0;
+            double spread = Plugin.RegionSpread != null ? Plugin.RegionSpread.Value : 0.3;
+            double vol = Plugin.Volatility != null ? Plugin.Volatility.Value : 0.15;
+
+            double regionUnit = Hash01(star.seed, star.index * 31 + 7);
+            double region = 1.0 + spread * (regionUnit * 2.0 - 1.0);
+
+            double phase = Hash01(star.seed * 17 + 3, star.index * 131 + 11) * Math.PI * 2.0;
+            double wave = 0.65 * Math.Sin(epoch * 0.90 + phase) +
+                          0.35 * Math.Sin(epoch * 0.37 + phase * 2.1);
+
+            return ClampPrice(basePrice * region * (1.0 + vol * wave));
+        }
+
+        private static double ClampPrice(double p)
+        {
+            if (p < 0.2) return 0.2;
+            if (p > 5.0) return 5.0;
+            return p;
+        }
+
+        /// <summary>税后双精度对称报价：买入（帆→币）每币成本，卖出（币→帆）每币收益。</summary>
+        public static void GetQuotes(double price, out double buyCostSails, out double sellYieldSails)
+        {
+            double tax = Math.Max(0.0, Math.Min(0.5, Plugin.TaxRate != null ? Plugin.TaxRate.Value : 0.02));
+            buyCostSails = Math.Max(0.05, price * (1.0 + tax));
+            sellYieldSails = Math.Max(0.0, price * (1.0 - tax));
+        }
+
+        /// <summary>计算本星系实际临界光子兑换单价（支持戴森球发电量折扣，最高减免 30%）。</summary>
+        public static int GetEffectivePhotonCost(StarData star, out int discountPct)
+        {
+            discountPct = 0;
+            int baseCost = Math.Max(1, Plugin.PhotonCoinCost != null ? Plugin.PhotonCoinCost.Value : 10);
+            if (star == null || Plugin.EnableDysonPhotonDiscount == null || !Plugin.EnableDysonPhotonDiscount.Value)
+            {
+                return baseCost;
+            }
+            try
+            {
+                var data = GameMain.data;
+                if (data == null || data.dysonSpheres == null || star.index < 0 || star.index >= data.dysonSpheres.Length)
+                {
+                    return baseCost;
+                }
+                var sphere = data.dysonSpheres[star.index];
+                if (sphere == null || sphere.energyGenCurrentTick <= 0)
+                {
+                    return baseCost;
+                }
+                // 功率换算：energyGenCurrentTick * 60 = 瓦特。1 GW 约减 10%，10 GW 封顶 30%。
+                double gw = (sphere.energyGenCurrentTick * 60.0) / 1e9;
+                double ratio = Math.Min(0.30, Math.Log10(1.0 + gw) * 0.25);
+                if (ratio <= 0.01)
+                {
+                    return baseCost;
+                }
+                discountPct = (int)Math.Round(ratio * 100.0);
+                return Math.Max(1, (int)Math.Round(baseCost * (1.0 - ratio)));
+            }
+            catch
+            {
+                return baseCost;
+            }
         }
 
         private static double Hash01(int a, int b)
