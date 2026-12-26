@@ -1,6 +1,6 @@
 {
   "name": "PhotonStockExchange",
-  "description": "DSPCore 0.3.0 native refactor. Trade solar sails for energy coins at each system rate; coins buy sails or critical photons. Prices update periodically, differ by system, and feature limit orders, stacked output, blueprints, and a dual-nav financial terminal. | 光子证券交易所 DSPCore 0.3.0 原生重构版：太阳帆与能量币对称千分位兑换，支持限价单、集装输出、蓝图复制、星系供需滑点与双轴导航金融终端。",
+  "description": "DSPCore 0.3.0 native refactor: trade solar sails and energy coins at per-system rates or buy critical photons. Supports limit orders, stacked output, blueprints and a dual-nav financial terminal. | 原生重构：按星系汇率兑换太阳帆与能量币，可兑换临界光子，支持限价单、集装输出、蓝图与双轴金融终端。",
   "version_number": "0.3.0",
   "dependencies": [
     "xiaoye97-BepInEx-5.4.17",
