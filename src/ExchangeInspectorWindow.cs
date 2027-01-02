@@ -370,6 +370,7 @@ namespace StockExchange
                 _footerRight = StockUi.AddText(footer, 340f, 2f, 142f, 20f,
                     L10N.T("统计已并入原版 P 面板", "Stats in vanilla P panel"), 11,
                     StockPalette.Accent, TextAnchor.MiddleRight, "insp-foot-r");
+                StockUi.StripBloom(this);
             }
             catch (Exception e)
             {
@@ -381,6 +382,7 @@ namespace StockExchange
         {
             HideVanillaWindow();
             Refresh(force: true);
+            StockUi.StripBloom(this);
         }
 
         protected override void _OnUpdate()

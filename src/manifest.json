@@ -1,11 +1,10 @@
 {
   "name": "PhotonStockExchange",
-  "description": "DSPCore 0.3.0 native refactor of the belt-fed energy-coin exchange: trade solar sails and energy coins at per-system prices, or exchange coins for critical photons.",
-  "version_number": "0.3.0",
+  "version_number": "0.3.1",
+  "website_url": "https://github.com/Star4wish/PhotonStockExchange",
+  "description": "把太阳帆与能量币做成可交易资产：各星系交易所按当地汇率即时兑换，价格随时间涨跌，支持限价单、K 线终端与迷你盯盘。DSPCore 0.3.0 原生重构，无需 CommonAPI / LDBTool。Trade solar sails and energy coins per star system, with live prices, limit orders and a K-line terminal.",
   "dependencies": [
     "xiaoye97-BepInEx-5.4.17",
     "DSPModding-DSPCore-0.3.0"
-  ],
-  "website_url": "https://github.com/Star4wish/PhotonStockExchange",
-  "FullName": "PhotonStockExchange"
+  ]
 }

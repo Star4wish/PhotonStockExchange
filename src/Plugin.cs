@@ -220,7 +220,7 @@ namespace StockExchange
 
         private static void RegisterMarketTab()
         {
-            MarketTab = Mod.RegisterTab("market", StockExchangeLocalization.MarketTabNameKey, FractionatorIconPath);
+            MarketTab = DspCoreCompat.RegisterTab(Mod, "market", StockExchangeLocalization.MarketTabNameKey, FractionatorIconPath);
         }
 
         private static void RegisterProtos(ProtoPhaseContext data)
@@ -232,7 +232,7 @@ namespace StockExchange
                     stackSize: 500,
                     iconPath: FractionatorIconPath,
                     iconTag: "coin",
-                    gridIndex: MarketTab.GridIndex(1, 1))
+                    gridIndex: DspCoreCompat.GridIndex(MarketTab, 1, 1))
                 .Name(StockExchangeLocalization.CoinNameKey)
                 .Description(StockExchangeLocalization.CoinDescriptionKey)
                 .CargoColors(new Color(1.00f, 0.85f, 0.20f), new Color(0.95f, 0.62f, 0.10f))
@@ -263,19 +263,20 @@ namespace StockExchange
                     item.BuildIndex = BuildIndexExchange;
                 });
 
-            // ⚠️ DSPCore 0.3.0 CreateRecipe 第 3 参数单位为【秒】，3.0 秒 = 180 tick！
-            var recipeBuilder = data.CreateRecipe(
+            // ⚠️ 双版本兼容：新版 CreateRecipe 第 3 参数单位为【秒】；R2 由兼容层换算为 tick。
+            var recipeBuilder = DspCoreCompat.CreateRecipe(
+                    data,
                     new ProtoStableId("exchange-recipe", RecipeExchange),
                     ERecipeType.Assemble,
-                    seconds: 3.0,
-                    inputs: new[]
+                    3.0,
+                    new[]
                     {
                         new ItemAmount(1103, 8), // 钢材
                         new ItemAmount(1108, 4), // 石材
                         new ItemAmount(1110, 4), // 玻璃
                         new ItemAmount(1303, 1), // 处理器
                     },
-                    outputs: new[]
+                    new[]
                     {
                         new ItemAmount("exchange", 1),
                     })

@@ -215,12 +215,40 @@ namespace StockExchange
             };
         }
 
+        protected override void _OnCreate()
+        {
+            base._OnCreate();
+            HideHeaderTitle();
+            StockUi.StripBloom(this);
+        }
+
         protected override void _OnOpen()
         {
             base._OnOpen();
+            HideHeaderTitle();
+            StockUi.StripBloom(this);
             _marketDirty = true;
             RefreshMarketData(force: true);
             RefreshMachines();
+        }
+
+        /// <summary>隐藏标题栏文字，避免与顶部「星际行情」等导航页签重叠。</summary>
+        private void HideHeaderTitle()
+        {
+            Transform title = transform.Find("panel-bg/title-text");
+            if (title != null)
+            {
+                title.gameObject.SetActive(false);
+            }
+            Text[] texts = GetComponentsInChildren<Text>(true);
+            for (int i = 0; i < texts.Length; i++)
+            {
+                Text txt = texts[i];
+                if (txt != null && txt.gameObject.name == "title-text" && txt.gameObject.activeSelf)
+                {
+                    txt.gameObject.SetActive(false);
+                }
+            }
         }
 
         protected override void _OnUpdate()
@@ -319,6 +347,7 @@ namespace StockExchange
             UiRuntime.SetText(_starCountLabel, string.Format(
                 L10N.T("共 {0} / {1} 个星系", "{0} / {1} systems"),
                 _filteredQuotes.Count, _allQuotes.Count));
+            StockUi.StripBloom(this);
         }
 
         private void ScanDeployedCounts()
@@ -354,7 +383,11 @@ namespace StockExchange
             _machines.Clear();
             _alerts.Clear();
             var data = GameMain.data;
-            if (data == null || data.factories == null) return;
+            if (data == null || data.factories == null)
+            {
+                StockUi.StripBloom(this);
+                return;
+            }
             int exId = Plugin.RuntimeExchangeId;
             long epoch = PriceService.GetEpoch();
             double tax = Math.Max(0.0, Math.Min(0.5, Plugin.TaxRate.Value));
@@ -409,6 +442,7 @@ namespace StockExchange
                     if (entry.HasAlert) _alerts.Add(entry);
                 }
             }
+            StockUi.StripBloom(this);
         }
 
         // ==================== Page 1: 全星系行情 ====================
@@ -571,6 +605,7 @@ namespace StockExchange
 
             RefreshMarketData(force: true);
             RedrawChart();
+            StockUi.StripBloom(this);
         }
 
         private void BindStarRow(int index, StarQuote q, UiPagedSlot slot)
@@ -756,6 +791,7 @@ namespace StockExchange
                 y += 46f;
             }
             UpdateArbitragePage();
+            StockUi.StripBloom(this);
         }
 
         private void UpdateArbitragePage()
@@ -845,6 +881,7 @@ namespace StockExchange
                 }
             }
             _machineBrowser.Refresh(_machines);
+            StockUi.StripBloom(this);
         }
 
         private void UpdateFleetPage()
@@ -872,6 +909,7 @@ namespace StockExchange
                 y += 40f;
             }
             UpdateAlertsPage();
+            StockUi.StripBloom(this);
         }
 
         private void UpdateAlertsPage()
@@ -929,6 +967,7 @@ namespace StockExchange
             _ledTaxVal = StockUi.AddText(card, 16f, 142f, 400f, 22f, string.Empty, 13, StockPalette.Warning, TextAnchor.MiddleLeft, "term-led-tax");
             _ledDiscountVal = StockUi.AddText(card, 430f, 142f, w - 446f, 22f, string.Empty, 13, StockPalette.Positive, TextAnchor.MiddleRight, "term-led-disc");
             UpdateLedgerPage();
+            StockUi.StripBloom(this);
         }
 
         private void UpdateLedgerPage()
@@ -969,6 +1008,7 @@ namespace StockExchange
             _rulesBody = StockUi.AddText(card, 16f, 54f, w - 32f, 196f, string.Empty, 13,
                 StockPalette.Body, TextAnchor.UpperLeft, "term-rules-body");
             UpdateRulesPage();
+            StockUi.StripBloom(this);
         }
 
         private void UpdateRulesPage()

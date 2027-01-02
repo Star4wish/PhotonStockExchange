@@ -1,5 +1,13 @@
 # Changelog / 更新日志
 
+## 0.3.1
+
+中文：
+- **R2 发布包结构修正**：插件路径由 `plugins/DSP-StockExchange/` 改为标准的 `BepInEx/plugins/DSP-StockExchange/`，并补齐根级 `icon.png`（256×256）；`manifest.json` 去掉多余字段、重写简介并保留 GitHub 网址。程序集仍为 0.3.0，无玩法与存档变化。
+
+English:
+- **R2 package layout fix**: the plugin now ships under `BepInEx/plugins/DSP-StockExchange/` instead of `plugins/DSP-StockExchange/`, and a root-level `icon.png` (256×256) was added; the manifest was rewritten (extra field removed, new description, GitHub URL kept). The assembly is still 0.3.0 — no gameplay or save changes.
+
 ## 0.3.0
 
 中文：

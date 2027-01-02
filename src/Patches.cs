@@ -1,6 +1,8 @@
 using System;
+using System.Collections.Generic;
 using DSPCore;
 using HarmonyLib;
+using UnityEngine;
 
 namespace StockExchange
 {
@@ -175,6 +177,184 @@ namespace StockExchange
                     Plugin.LogError("ClearItemsInEntity prefix failed", e);
                 }
             }
+        }
+
+        // ===== 原版选择器内的 DSPCore 全局页签：隐藏「星际行情」并按锚点对公式重排同组自定义页签 =====
+        /// <summary>
+        /// DSPCore TabRuntime 会把全局页签投射进原版选择器。本类隐藏本模组的「星际行情」页签
+        /// （名称 dspcore-tab-market），并按与 DSPCore.TabRuntime.BuildBindings 相同的无状态
+        /// 锚点对公式重排同父节点下剩余的 dspcore-tab-* 页签，重复调用幂等。
+        /// </summary>
+        internal static class DspCoreTabCompactor
+        {
+            private const string TabPrefix = "dspcore-tab-";
+            private const string MarketTabName = "dspcore-tab-market";
+
+            internal static void Apply(Component root)
+            {
+                if (root == null) return;
+
+                UIButton[] buttons = root.GetComponentsInChildren<UIButton>(true) ?? Array.Empty<UIButton>();
+                for (int i = 0; i < buttons.Length; i++)
+                {
+                    UIButton button = buttons[i];
+                    if (button == null) continue;
+                    if (button.gameObject.name == MarketTabName && button.gameObject.activeSelf)
+                    {
+                        button.gameObject.SetActive(false);
+                    }
+                }
+
+                if (!TryGetAnchorPair(root, out RectTransform anchor1, out RectTransform anchor2, out Vector2 fallbackStep)) return;
+
+                Vector2 step = anchor1 != null
+                    ? anchor2.anchoredPosition - anchor1.anchoredPosition
+                    : fallbackStep;
+                if (step.sqrMagnitude < 1f) step = fallbackStep;
+
+                var active = new List<UIButton>();
+                for (int i = 0; i < buttons.Length; i++)
+                {
+                    UIButton b = buttons[i];
+                    if (b == null) continue;
+                    if (!b.gameObject.activeSelf) continue;
+                    if (!b.gameObject.name.StartsWith(TabPrefix, StringComparison.Ordinal)) continue;
+                    if (b.transform.parent != anchor2.parent) continue;
+                    if (!(b.transform is RectTransform)) continue;
+                    active.Add(b);
+                }
+
+                active.Sort((a, b) =>
+                {
+                    int cmp = a.data.CompareTo(b.data);
+                    return cmp != 0 ? cmp : string.CompareOrdinal(a.gameObject.name, b.gameObject.name);
+                });
+
+                for (int k = 0; k < active.Count; k++)
+                {
+                    RectTransform rect = (RectTransform)active[k].transform;
+                    rect.anchorMin = anchor2.anchorMin;
+                    rect.anchorMax = anchor2.anchorMax;
+                    rect.pivot = anchor2.pivot;
+                    rect.anchoredPosition = anchor2.anchoredPosition + step * (k + 1);
+                }
+            }
+
+            private static bool TryGetAnchorPair(Component root, out RectTransform anchor1, out RectTransform anchor2, out Vector2 fallbackStep)
+            {
+                anchor1 = null;
+                anchor2 = null;
+                fallbackStep = new Vector2(70f, 0f);
+
+                UIButton first = null;
+                UIButton second = null;
+
+                if (root is UIReplicatorWindow replicator)
+                {
+                    first = replicator.typeButton1;
+                    second = replicator.typeButton2;
+                }
+                else if (root is UIRecipePicker recipePicker)
+                {
+                    first = recipePicker.typeButton1;
+                    second = recipePicker.typeButton2;
+                }
+                else if (root is UIItemPicker itemPicker)
+                {
+                    first = itemPicker.typeButton1;
+                    second = itemPicker.typeButton2;
+                }
+                else if (root is UILootFilter lootFilter)
+                {
+                    first = lootFilter.typeButton2;
+                    second = lootFilter.typeButton3;
+                }
+                else if (root is UISignalPicker signalPicker)
+                {
+                    first = signalPicker.typeButton7 ?? signalPicker.typeButton1;
+                    second = signalPicker.typeButton8 ?? signalPicker.typeButton2;
+                }
+                else
+                {
+                    return false;
+                }
+
+                anchor1 = first != null ? first.transform as RectTransform : null;
+                anchor2 = second != null ? second.transform as RectTransform : null;
+                return anchor2 != null;
+            }
+        }
+
+        /// <summary>
+        /// 仅做表面过滤：隐藏「星际行情」并压缩同组页签。
+        /// 不补丁 UIItemPicker——物品筛选器保留「证券交易所」页签，便于筛选 6008/6009。
+        /// </summary>
+        [HarmonyPatch]
+        internal static class DspCoreTabSurfacePatches
+        {
+            private const string DspCoreHarmonyId = "org.dspmodding.dspcore";
+
+            private static void Apply(Component window)
+            {
+                try
+                {
+                    DspCoreTabCompactor.Apply(window);
+                }
+                catch (Exception e)
+                {
+                    Plugin.LogError("dspcore tab compact failed", e);
+                }
+            }
+
+            [HarmonyPostfix]
+            [HarmonyAfter(DspCoreHarmonyId)]
+            [HarmonyPatch(typeof(UIReplicatorWindow), "_OnCreate")]
+            private static void ReplicatorWindowCreated(UIReplicatorWindow __instance) => Apply(__instance);
+
+            [HarmonyPostfix]
+            [HarmonyAfter(DspCoreHarmonyId)]
+            [HarmonyPatch(typeof(UIReplicatorWindow), "_OnOpen")]
+            private static void ReplicatorWindowOpened(UIReplicatorWindow __instance) => Apply(__instance);
+
+            [HarmonyPostfix]
+            [HarmonyAfter(DspCoreHarmonyId)]
+            [HarmonyPatch(typeof(UIReplicatorWindow), "OnTypeButtonClick")]
+            private static void ReplicatorWindowClicked(UIReplicatorWindow __instance) => Apply(__instance);
+
+            [HarmonyPostfix]
+            [HarmonyAfter(DspCoreHarmonyId)]
+            [HarmonyPatch(typeof(UIRecipePicker), "_OnCreate")]
+            private static void RecipePickerCreated(UIRecipePicker __instance) => Apply(__instance);
+
+            [HarmonyPostfix]
+            [HarmonyAfter(DspCoreHarmonyId)]
+            [HarmonyPatch(typeof(UIRecipePicker), "_OnOpen")]
+            private static void RecipePickerOpened(UIRecipePicker __instance) => Apply(__instance);
+
+            [HarmonyPostfix]
+            [HarmonyAfter(DspCoreHarmonyId)]
+            [HarmonyPatch(typeof(UIRecipePicker), "OnTypeButtonClick")]
+            private static void RecipePickerClicked(UIRecipePicker __instance) => Apply(__instance);
+
+            [HarmonyPostfix]
+            [HarmonyAfter(DspCoreHarmonyId)]
+            [HarmonyPatch(typeof(UISignalPicker), "_OnCreate")]
+            private static void SignalPickerCreated(UISignalPicker __instance) => Apply(__instance);
+
+            [HarmonyPostfix]
+            [HarmonyAfter(DspCoreHarmonyId)]
+            [HarmonyPatch(typeof(UISignalTagPicker), "_OnCreate")]
+            private static void SignalTagPickerCreated(UISignalTagPicker __instance) => Apply(__instance);
+
+            [HarmonyPostfix]
+            [HarmonyAfter(DspCoreHarmonyId)]
+            [HarmonyPatch(typeof(UILootFilter), "_OnCreate")]
+            private static void LootFilterCreated(UILootFilter __instance) => Apply(__instance);
+
+            [HarmonyPostfix]
+            [HarmonyAfter(DspCoreHarmonyId)]
+            [HarmonyPatch(typeof(UILootFilter), "OnTypeButtonClick")]
+            private static void LootFilterClicked(UILootFilter __instance) => Apply(__instance);
         }
     }
 }

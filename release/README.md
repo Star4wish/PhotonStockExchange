@@ -1,5 +1,7 @@
 # 光子证券交易所 (Photon Stock Exchange)
 
+> **v0.3.1（2027-01-01）**：R2 发布包结构修正版——插件改放 `BepInEx/plugins/DSP-StockExchange/`、补齐根级 `icon.png`，玩法与存档不变（程序集仍为 0.3.0）。· **v0.3.1**: R2 package layout fix — the plugin now ships under `BepInEx/plugins/DSP-StockExchange/` with a root-level `icon.png`; no gameplay or save changes.
+
 在戴森球计划的宇宙里开一间交易所：把 **太阳帆** 换成 **能量币**，再用能量币买回太阳帆，或者直接 **兑换临界光子**。
 每个星系都有自己的一套价格，价格每 10 分钟刷新一次、有涨有跌 —— 在便宜的星系买入、在贵的星系卖出，就是本 MOD 的玩法。
 

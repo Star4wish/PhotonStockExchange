@@ -86,28 +86,33 @@ namespace StockExchange
 
         internal static void RegisterSaveAndPrefs(ModContext mod)
         {
-            mod.Save.Register(LoadSaveData, WriteSaveData);
-            mod.GlobalData.Load(LoadGlobalPrefs);
+            DspCoreCompat.RegisterSave(mod, LoadSaveData, WriteSaveData);
+            DspCoreCompat.RegisterGlobalData(mod, LoadGlobalPrefs, WriteGlobalPrefs);
         }
 
         internal static void SaveGlobalPrefs()
         {
             try
             {
-                Plugin.Mod?.GlobalData.Save(writer =>
+                if (Plugin.Mod != null)
                 {
-                    writer.Write(GlobalPrefsVersion);
-                    writer.Write(PrefSortMode);
-                    writer.Write(PrefOnlyDeployed);
-                    writer.Write(PrefPinnedStarIndex);
-                    writer.Write(PrefPinnedStarSeed);
-                    writer.Write(PrefPinnedGalaxySeed);
-                });
+                    DspCoreCompat.SaveGlobalData(Plugin.Mod, WriteGlobalPrefs);
+                }
             }
             catch (Exception e)
             {
                 Plugin.LogError("save global prefs failed", e);
             }
+        }
+
+        private static void WriteGlobalPrefs(BinaryWriter writer)
+        {
+            writer.Write(GlobalPrefsVersion);
+            writer.Write(PrefSortMode);
+            writer.Write(PrefOnlyDeployed);
+            writer.Write(PrefPinnedStarIndex);
+            writer.Write(PrefPinnedStarSeed);
+            writer.Write(PrefPinnedGalaxySeed);
         }
 
         private static void LoadGlobalPrefs(BinaryReader reader)

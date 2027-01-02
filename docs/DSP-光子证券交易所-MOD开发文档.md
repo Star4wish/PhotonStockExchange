@@ -199,3 +199,28 @@ plugins/DSP-StockExchange/DSP-StockExchange.dll
 - **验证**：反编译新 DLL 的 `RegisterProtos` 确认 `RegisterRecipe(..., UnlockTechId.Value, 2314, "光子证券交易所", "")`；构建 0 错 0 警；三处 DLL（构建产物 / release 包 / 游戏目录部署）SHA256 一致 `DB63B4F2…F764EEE57`。按要求未拉起游戏做实机验证。
 - **发布包**：`release\PhotonStockExchange-0.1.2.zip`（143,263 B，sha256 `ECFDE03B3E6785E59046DE3F9075E8091C7F3B9599973880B0A8E4CF234A70C5`，5 条目）。
 - **部署**：`BepInEx\plugins\Star4wish_Center-PhotonStockExchange\`（DLL + manifest.json / CHANGELOG.md / README.md / icon.png），manifest 版本 0.1.2。
+
+---
+
+## 12. DSPCore 双版本兼容（2027-01-01）
+
+- **背景**：R2 现存 `DSPModding-DSPCore-0.3.0`（2026-12-23，`AssemblyVersion=0.0.0.0`，SHA256 `BB60A6F6EB24083CFBE13B55060B4C161286BC5B99F504D5685D67F9ECB394CB`）与本地新版 `DSPCore 0.3.0+27ea419`（`AssemblyVersion=0.3.0.0`，SHA256 `6C438A3042DDC9305547763DA9E377075DAE1778BCDDBA18CB132896E8CF906E`）存在 API/二进制差异；为让同一份 DLL 同时运行在两版 DSPCore 上，临时按 R2 参考库编译并加轻量反射桥接。
+- **改动清单**：
+  1. `src/refs/DSPCore.dll`、`src/refs/DSPCore.xml`：原新版文件备份至 `src/refs/_backup_0.3.0_dev/`，替换为 R2 版。
+  2. 新建 `src/DspCoreCompat.cs`（`StockExchange.DspCoreCompat`）：缓存反射桥接 `RegisterTab`、`CreateRecipe`（含 `ERecipeType -> DSPCore.RecipeType` 的 `op_Implicit` 转换）、`GridIndex`（新版实例 2 参 vs R2 静态 3 参）、`RegisterSave`（注意 R2 为 `save, load` 与新版 `load, save` 顺序相反）、`RegisterGlobalData`、`SaveGlobalData`。
+  3. `src/Plugin.cs`：`Mod.RegisterTab`、`MarketTab.GridIndex(1, 1)`、`data.CreateRecipe(...)` 改走 `DspCoreCompat`。
+  4. `src/ExchangeState.cs`：抽出 `WriteGlobalPrefs(BinaryWriter)`，`RegisterSaveAndPrefs` / `SaveGlobalPrefs` 改走 `DspCoreCompat`。
+- **验证结果**：Release 构建 **0 Error / 0 Warning**，`src/bin/Release/DSP-StockExchange.dll` = `124,416` 字节，SHA256 `DA22FF0AF8FE91CB5CA9512B66FF802E37F7995090A7474FF882AFE8D03BC1F5`；双版本精确 IL 审计（vs R2 `0.0.0.0` 与 vs 新版 `0.3.0.0`）均为 `types=54 | missTypes=0 | missMethods=0 | missFields=0`。
+- **后期回滚步骤**（等 R2 官方更新新版 DSPCore 后执行）：
+  1. 将 `src/refs/_backup_0.3.0_dev/DSPCore.dll` 与 `DSPCore.xml` 还原到 `src/refs/`；
+  2. 删除 `src/DspCoreCompat.cs`；
+  3. 还原 `src/Plugin.cs` 中 3 处调用与 `src/ExchangeState.cs` 中 `RegisterSaveAndPrefs` / `SaveGlobalPrefs` 直接调用；
+  4. 重新执行 Release 构建并验证。
+- **交叉引用**：完整双仓施工与回滚主文档位于 `DSPMechanicalDawn/docs/机械黎明-DSPCore双版本兼容与原油单质铜修复-开发文档.md`。
+
+### 12.1 TEST2 实机回归永久修复（2027-01-01，回滚双版本兼容时切勿还原）
+
+1. **隐藏空 `dspcore-tab-market` 页签并无状态紧凑排布（`src/Patches.cs`）**：新增 `DspCoreTabCompactor`（第二轮已移除 `ConditionalWeakTable` 与兄弟按钮扫描，改为与 `DSPCore.TabRuntime.BuildBindings` 一致的 `TryGetAnchorPair` 无状态锚点对公式 `anchor2 + (anchor2 - anchor1) * (k + 1)`，避免与非页签按钮算出过小间距导致页签重叠）与 `DspCoreTabSurfacePatches`（`[HarmonyAfter("org.dspmodding.dspcore")]`），在 `UIReplicatorWindow`、`UIRecipePicker`、`UISignalPicker`、`UISignalTagPicker`、`UILootFilter` 隐藏空的「证券交易所」页签；保留 `UIItemPicker` 以便筛选 `6008`/`6009`。
+2. **修复 `StockTerminalWindow` 左上角标题重叠（`src/StockTerminalWindow.cs`）**：在 `_OnCreate` / `_OnOpen` 隐藏 `panel-bg/title-text`（含子树 `title-text` 兜底），避免与 `UiDualNavWindow` 顶部「星际行情」页签重叠；`ExchangeInspectorWindow` 与 `MiniTickerOverlay` 标题保持显示。
+3. **移除 5x HDR Bloom 发光过曝并柔化色板（`src/UiRuntime.cs` + 三窗口）**：`StockPalette` 亮色微调；`StockUi.AddText` 立即置 `t.material = null`；新增 `StockUi.StripBloom(Component root)` 在 `StockTerminalWindow`、`ExchangeInspectorWindow`、`MiniTickerOverlay` 创建/打开及终端列表与页面构建后清理所有子 `Text` 的 HDR 材质。
+4. **验证与部署**：Release 构建 **0 Error / 0 Warning**，`src/bin/Release/DSP-StockExchange.dll` = `129,536 B`，SHA256 `65D87DB28C7A10E6F30A724E839D5ED3E9E7EBF9716E88CEC58CFBCB9ACBB7D9`；双版本精确 IL 审计（R2 `0.0.0.0` / 新版 `0.3.0.0`）均 `missTypes=0 | missMethods=0 | missFields=0`；已同步至 `TEST2\BepInEx\plugins\Star4wish-PhotonStockExchange\DSP-StockExchange\DSP-StockExchange.dll` 并通过 SHA256 校验。

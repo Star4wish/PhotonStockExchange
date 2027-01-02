@@ -19,13 +19,13 @@ namespace StockExchange
 
     internal static class StockPalette
     {
-        internal static readonly Color Body = new Color(0.784f, 0.847f, 0.894f, 1f);
-        internal static readonly Color Title = new Color(0.847f, 0.925f, 0.969f, 1f);
+        internal static readonly Color Body = new Color(0.76f, 0.83f, 0.88f, 0.95f);
+        internal static readonly Color Title = new Color(0.84f, 0.90f, 0.94f, 0.96f);
         internal static readonly Color Muted = new Color(0.494f, 0.596f, 0.678f, 1f);
-        internal static readonly Color Accent = new Color(0.380f, 0.784f, 0.933f, 1f);
-        internal static readonly Color Positive = new Color(0.322f, 0.812f, 0.510f, 1f);
-        internal static readonly Color Warning = new Color(0.910f, 0.424f, 0.388f, 1f);
-        internal static readonly Color Gold = new Color(0.910f, 0.722f, 0.361f, 1f);
+        internal static readonly Color Accent = new Color(0.38f, 0.75f, 0.89f, 0.96f);
+        internal static readonly Color Positive = new Color(0.34f, 0.78f, 0.50f, 0.96f);
+        internal static readonly Color Warning = new Color(0.88f, 0.44f, 0.40f, 0.96f);
+        internal static readonly Color Gold = new Color(0.88f, 0.72f, 0.38f, 0.96f);
 
         internal static readonly Color CardFill = new Color(0.067f, 0.110f, 0.169f, 0.78f);
         internal static readonly Color FooterFill = new Color(0.047f, 0.075f, 0.118f, 0.85f);
@@ -139,6 +139,7 @@ namespace StockExchange
             Text t = Ui.Text(parent, left, top + height * 0.5f, text ?? string.Empty, fontSize, name);
             if (t != null)
             {
+                t.material = null;
                 var rt = t.rectTransform;
                 NormalizeTopLeft(rt, left, top);
                 rt.sizeDelta = new Vector2(width, height);
@@ -149,6 +150,21 @@ namespace StockExchange
                 t.raycastTarget = false;
             }
             return t;
+        }
+
+        /// <summary>剥离整棵子树上的 5x HDR 文字材质（widget-text-alpha-5x），避免霓虹过曝。</summary>
+        internal static void StripBloom(Component root)
+        {
+            if (root == null) return;
+            Text[] texts = root.GetComponentsInChildren<Text>(true);
+            for (int i = 0; i < texts.Length; i++)
+            {
+                Text txt = texts[i];
+                if (txt != null && txt.material != null)
+                {
+                    txt.material = null;
+                }
+            }
         }
     }
 

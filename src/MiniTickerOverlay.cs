@@ -123,6 +123,7 @@ namespace StockExchange
                 }
                 _nowLine = StockUi.CreateFlatPanel(plot, 0f, SparkH * 0.5f, SparkW, 1f, "ticker-now",
                     new Color(0.92f, 0.63f, 0.24f, 0.6f), showFrame: false, frameColor: null);
+                StockUi.StripBloom(this);
             }
             catch (Exception e)
             {
@@ -130,7 +131,11 @@ namespace StockExchange
             }
         }
 
-        protected override void _OnOpen() => Refresh(force: true);
+        protected override void _OnOpen()
+        {
+            Refresh(force: true);
+            StockUi.StripBloom(this);
+        }
         protected override void _OnUpdate() => Refresh(force: false);
 
         private void Refresh(bool force)
